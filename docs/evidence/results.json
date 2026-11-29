@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-29T07:46:18.726556+00:00",
+  "generated_at": "2026-11-29T08:23:41.216166+00:00",
   "repository": "CodeWiz04/facetrust-auditor",
   "specification": "Proposal 20 - FaceTrust Auditor",
   "owner": "Abdul Hadi",
@@ -37,8 +37,8 @@
         "max_far_gap": 0.0
       },
       "evidence": {
-        "run_id": "13e49565-947f-4659-b006-925e49ae3142",
-        "decision_id": "1333654a-5fad-457e-b2b2-e4dc37e8df92",
+        "run_id": "09bbe9fc-df7a-4bc6-9fb1-c3d214c03bc8",
+        "decision_id": "7c4c8a1d-3030-42a9-b776-91307283601f",
         "config_hash": "08176603b58f33f20cab66ad3dd67ee6b653a87bc862b9230f6b2c689db0bea3",
         "summary": "Audited 2 demographic subgroups at operating threshold 0.5000 (policy). Maximum FRR gap: 0.00%, Maximum FAR gap: 0.00%. Demographic performance is within tolerance across evaluated groups.",
         "engine_version": "fr4-subgroup-1.0.0"
@@ -70,7 +70,7 @@
       },
       "evidence": {
         "run_id": null,
-        "decision_id": "0b3a5067-4412-4b18-846c-23cf440d16e7",
+        "decision_id": "f1e68b4a-58a4-4b4d-bd11-1156398653dc",
         "config_hash": "08176603b58f33f20cab66ad3dd67ee6b653a87bc862b9230f6b2c689db0bea3",
         "metrics": {
           "blur_variance": 554.24,
@@ -81,7 +81,7 @@
           "liveness_score": 1.0
         },
         "engine_version": "0.1.0",
-        "latency_ms": 2.494
+        "latency_ms": 2.223
       },
       "pass_fail": "PASS"
     },
@@ -114,7 +114,7 @@
       },
       "evidence": {
         "run_id": null,
-        "decision_id": "314673f1-e55f-448d-a831-2cfbff2f9d4b",
+        "decision_id": "f41f1d18-6a56-454a-98c8-318755db5cd7",
         "config_hash": "712f90b46c62fed3696827e343368de75533c23e2c54fd050cb77889b4cb5ef8",
         "metrics": {
           "blur_variance": 253.35,
@@ -125,7 +125,7 @@
           "liveness_score": 0.75
         },
         "engine_version": "0.1.0",
-        "latency_ms": 2.15
+        "latency_ms": 2.284
       },
       "pass_fail": "PASS"
     },
@@ -158,7 +158,7 @@
       },
       "evidence": {
         "run_id": null,
-        "decision_id": "998b5ba6-8914-48de-a020-06a9167add01",
+        "decision_id": "4b897bf7-64b9-4ecc-8032-23db99d209f2",
         "config_hash": "699e368cd07c405e9ed3fce63ba02d3f0fde0c7582823a8ebcf070103449c251",
         "metrics": {
           "blur_variance": 250.57,
@@ -169,7 +169,7 @@
           "liveness_score": 0.75
         },
         "engine_version": "0.1.0",
-        "latency_ms": 2.359
+        "latency_ms": 2.324
       },
       "pass_fail": "PASS"
     },
@@ -202,7 +202,7 @@
       },
       "evidence": {
         "run_id": null,
-        "decision_id": "a20a0d4a-1312-40c6-b1d8-797e64d6aaa6",
+        "decision_id": "7a6e7a94-817c-47af-9764-68ccf320de7e",
         "config_hash": "e1f43e26954a220ee23c73e49e45c49d689689b02d247fc71230cd19c39561bc",
         "metrics": {
           "blur_variance": 0.22,
@@ -213,7 +213,7 @@
           "liveness_score": 0.5
         },
         "engine_version": "0.1.0",
-        "latency_ms": 2.147
+        "latency_ms": 2.533
       },
       "pass_fail": "PASS"
     },
@@ -249,7 +249,7 @@
       },
       "evidence": {
         "run_id": null,
-        "decision_id": "0147726a-ab31-4827-8c5f-9b440ff69714",
+        "decision_id": "75a3645b-7ca2-42b7-86dc-12b002089412",
         "config_hash": "6694ef0c3280e5b24e80f1859ebc8603b0c6698424fdf490f90a13a4caa621c5",
         "metrics": {
           "blur_variance": 5763.72,
@@ -260,7 +260,7 @@
           "liveness_score": 0.5
         },
         "engine_version": "0.1.0",
-        "latency_ms": 2.102
+        "latency_ms": 2.166
       },
       "pass_fail": "PASS"
     }
