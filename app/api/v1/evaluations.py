@@ -15,17 +15,13 @@ from fastapi import (
     status,
 )
 from fastapi.responses import Response
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_csrf, require_roles_audited
 from app.api.v1 import subgroups, thresholds
-from app.core.config import get_settings
+from app.core import audit
 from app.core.errors import AppError
-from app.core.rate_limit import client_ip
-from app.core.security import hash_token
-from app.core.time import utcnow
-from app.models.session import UserSession
+from app.core.rate_limit import client_ip, enforce
 from app.models.user import User, UserRole
 from app.schemas.evaluation import (
     EvaluationListResponse,
@@ -38,33 +34,6 @@ from app.schemas.evaluation import (
 from app.services import evaluation_service, report_service
 
 router = APIRouter(prefix="/evaluations", tags=["evaluations"])
-
-
-def _resolve_actor(request: Request, db: Session) -> tuple[str, str]:
-    """Best-effort caller identity for audit entries of the FR-5 endpoint.
-
-    (The previous version called a non-existent `Session.select`, so it
-    never found the session.) FR-3 / FR-4 endpoints do not use this: they require
-    an authenticated, authorized user via dependencies.
-    """
-    settings = get_settings()
-    token = request.cookies.get(settings.session_cookie_name)
-    if not token:
-        auth_header = request.headers.get("Authorization")
-        if auth_header and auth_header.startswith("Bearer "):
-            token = auth_header.split(" ", 1)[1]
-
-    if token:
-        session = db.scalar(
-            select(UserSession).where(
-                UserSession.token_hash == hash_token(token),
-                UserSession.revoked_at.is_(None),
-            )
-        )
-        if session and session.expires_at > utcnow() and session.user:
-            return session.user.id, session.user.role
-
-    return "auditor-operator", "operator"
 
 
 @router.post(
@@ -120,10 +89,14 @@ def evaluate_bias(
 def evaluate_liveness(
     request: Request,
     file: UploadFile = File(...),
+    user: User = Depends(require_roles_audited(
+        "liveness.check", UserRole.ADMIN.value, UserRole.ANALYST.value
+    )),
+    _csrf: None = Depends(require_csrf),
     db: Session = Depends(get_db),
 ) -> LivenessCheckResponse:
     """Check uploaded image against blur, frequency moiré, specular glare, and luminance rules."""
-    actor_id, actor_role = _resolve_actor(request, db)
+    enforce(request, "liveness.check", 30, 60, identity=user.id)
     ip = client_ip(request)
 
     file_bytes = file.file.read()
@@ -134,8 +107,8 @@ def evaluate_liveness(
         db=db,
         file_bytes=file_bytes,
         claimed_name=file.filename or "sample.png",
-        actor_id=actor_id,
-        actor_role=actor_role,
+        actor_id=user.id,
+        actor_role=user.role,
         ip=ip,
     )
 
@@ -152,6 +125,9 @@ def list_evaluations(
     ),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    _: User = Depends(require_roles_audited(
+        "evaluations.read", UserRole.ADMIN.value, UserRole.ANALYST.value, UserRole.AUDITOR.value
+    )),
     db: Session = Depends(get_db),
 ) -> EvaluationListResponse:
     """Retrieve historical evaluation runs in reverse chronological order."""
@@ -171,6 +147,9 @@ def list_evaluations(
 )
 def get_evaluation(
     run_id: str,
+    _: User = Depends(require_roles_audited(
+        "evaluations.read", UserRole.ADMIN.value, UserRole.ANALYST.value, UserRole.AUDITOR.value
+    )),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Retrieve full evaluation run metadata and granular item results."""
@@ -208,7 +187,11 @@ def get_evaluation(
 )
 def export_evaluation_run(
     run_id: str,
+    request: Request,
     format: str = Query(default="json", pattern="^(json|csv)$", description="Export format: json or csv"),
+    user: User = Depends(require_roles_audited(
+        "evaluations.read", UserRole.ADMIN.value, UserRole.ANALYST.value, UserRole.AUDITOR.value
+    )),
     db: Session = Depends(get_db),
 ) -> Response:
     """Export a PII-free JSON or CSV evidence report for a specific evaluation run."""
@@ -216,16 +199,25 @@ def export_evaluation_run(
     evaluation_service.get_evaluation_run(db=db, run_id=run_id)
 
     if format == "csv":
-        csv_bytes = report_service.build_csv_report(db=db)
-        return Response(
-            content=csv_bytes,
-            media_type="text/csv",
-            headers={"Content-Disposition": f"attachment; filename=evaluation_{run_id}.csv"},
-        )
+        content_bytes = report_service.build_csv_report(db=db, run_id=run_id)
+        media_type = "text/csv"
+        ext = "csv"
+    else:
+        report = report_service.build_json_report(db=db, run_id=run_id)
+        content_bytes = json.dumps(report, indent=2, ensure_ascii=True).encode("utf-8")
+        media_type = "application/json"
+        ext = "json"
 
-    report = report_service.build_json_report(db=db, run_id=run_id)
+    audit.record(
+        db,
+        event="REPORT_EXPORTED",
+        actor_id=user.id,
+        actor_role=user.role,
+        ip=client_ip(request),
+        payload={"module": "evaluations", "run_id": run_id, "format": format, "bytes": len(content_bytes)},
+    )
     return Response(
-        content=json.dumps(report, indent=2, ensure_ascii=True),
-        media_type="application/json",
-        headers={"Content-Disposition": f"attachment; filename=evaluation_{run_id}.json"},
+        content=content_bytes,
+        media_type=media_type,
+        headers={"Content-Disposition": f"attachment; filename=evaluation_{run_id}.{ext}"},
     )
