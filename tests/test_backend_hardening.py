@@ -1,4 +1,4 @@
-"""Backend 1: rate limiting, lockout, safe errors, config and headers."""
+"""Backend hardening: rate limiting, lockout, safe errors, config and headers."""
 
 from __future__ import annotations
 
@@ -7,9 +7,11 @@ from fastapi.testclient import TestClient
 
 from app.core.config import (
     INSECURE_DEFAULT_SECRET,
+    PUBLISHED_EXAMPLE_KEYS,
     Settings,
     get_settings,
 )
+from app.core.crypto import generate_biometric_key
 from app.core.rate_limit import reset_rate_limiters
 from app.main import create_app
 from engine.errors import EngineError
@@ -87,9 +89,10 @@ def test_health_and_security_headers(client: TestClient):
 
 
 def test_production_configuration_is_enforced():
+    """Production requires a fresh key, a strong secret, and secure cookies."""
     base = {
         "environment": "production",
-        "biometric_encryption_key": "cR9q82ftW2RUlofawQkkJXkRwhf1_dGhJ0y5l10Q41I=",
+        "biometric_encryption_key": generate_biometric_key(),
         "cookie_secure": True,
     }
 
@@ -106,6 +109,33 @@ def test_production_configuration_is_enforced():
 
     valid = Settings(secret_key="prod-secret-" + "b3c9d1e7f2a4" * 4, **base)
     valid.validate_for_runtime()  # must not raise
+
+
+def test_published_example_biometric_key_rejected_in_production():
+    """P0-5: a key published in .env.example must never be usable in production."""
+    assert PUBLISHED_EXAMPLE_KEYS, "published key denylist must not be empty"
+    published = next(iter(PUBLISHED_EXAMPLE_KEYS))
+
+    settings = Settings(
+        environment="production",
+        secret_key="prod-secret-" + "b3c9d1e7f2a4" * 4,
+        biometric_encryption_key=published,
+        cookie_secure=True,
+    )
+    assert settings.biometric_encryption_key in PUBLISHED_EXAMPLE_KEYS
+
+    with pytest.raises(RuntimeError, match="BIOMETRIC_ENCRYPTION_KEY"):
+        settings.validate_for_runtime()
+
+    # The same key is flagged as an insecure default in development too.
+    dev_settings = Settings(
+        environment="development",
+        biometric_encryption_key=published,
+    )
+    assert any(
+        "published example key" in problem
+        for problem in dev_settings.insecure_defaults_in_use
+    )
 
 
 def test_password_policy_requires_length_letter_and_digit(api: ApiHelper):
