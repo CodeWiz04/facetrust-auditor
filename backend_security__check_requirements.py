@@ -238,6 +238,10 @@ def main() -> int:
     repo = args.repo.resolve() if args.repo else None
     if repo is not None and not repo.is_dir():
         raise SystemExit(f"Not a directory: {repo}")
+    if repo is None and not MANIFEST.is_file():
+        # When this script is committed at the repository root, the handoff
+        # manifest is intentionally absent; check the repository directly.
+        repo = ROOT
 
     mode = "repository" if repo else "handoff package"
     print(f"Checking assigned backend-security requirements ({mode} mode)\n")
