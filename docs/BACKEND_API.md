@@ -24,3 +24,8 @@ FaceTrust Auditor is a local facial recognition security lab built with FastAPI,
 - **Tamper-Evident Audit Log:** Every sensitive action appends a SHA-256 hash-chained `AuditLog` entry.
 - **Sanitized Exports:** JSON/CSV reports contain zero PII and include a deterministic `report_integrity_hash`.
 - **RBAC & CSRF:** Role-based access control (`admin`, `auditor`, `analyst`) and CSRF token validation on state-changing requests.
+
+## Policy mutation contract
+
+`PATCH /api/v1/policy` is admin-only. It requires `X-CSRF-Token`, `confirm: true`,
+and a non-empty audit reason. Keys outside `engine.policy.TUNABLES` are rejected.
