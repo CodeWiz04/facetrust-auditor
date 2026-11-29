@@ -396,7 +396,8 @@ def test_non_threshold_run_is_not_exposed_as_threshold(admin: ApiHelper):
     buf = io.BytesIO()
     Image.new("RGB", (150, 150), (120, 140, 160)).save(buf, format="PNG")
     live = admin.client.post("/api/v1/evaluations/liveness",
-                             files={"file": ("x.png", buf.getvalue(), "image/png")})
+                             files={"file": ("x.png", buf.getvalue(), "image/png")},
+                             headers=admin.csrf_headers())
     assert live.status_code == 200
     run_id = admin.client.get("/api/v1/evaluations?run_type=liveness").json()["items"][0]["id"]
     r = admin.client.get(f"/api/v1/threshold/runs/{run_id}")
