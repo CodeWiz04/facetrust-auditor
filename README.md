@@ -16,3 +16,5 @@ For dlib-based 128-d face embeddings, install `requirements-face.txt` on a compa
 python -m pytest -q
 python scripts/run_evaluation_suite.py
 ```
+
+The MHarrisT P1-1, P1-2, P2-4, and P0-7 scoped implementation is verified on the feature branch.
