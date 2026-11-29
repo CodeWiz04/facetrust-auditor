@@ -12,6 +12,8 @@ from sqlalchemy.pool import StaticPool
 
 from app.api.deps import get_db
 from app.api.v1.dataset import router as dataset_router
+from app.api.v1.auth import router as auth_router
+from app.api.v1.deletion import router as deletion_router
 from app.core.config import get_settings
 from app.core.crypto import generate_biometric_key, set_active_key
 from app.core.errors import AppError, register_exception_handlers
@@ -157,10 +159,22 @@ def test_api_privacy_deletion(env_setup, sample_png_bytes: bytes):
 
     app = FastAPI()
     register_exception_handlers(app)
+    app.include_router(auth_router, prefix="/api/v1")
     app.include_router(dataset_router, prefix="/api/v1")
+    app.include_router(deletion_router, prefix="/api/v1")
     app.dependency_overrides[get_db] = override_get_db
 
     with TestClient(app) as client:
+        assert client.post(
+            "/api/v1/auth/register",
+            json={"email": "delete-admin@example.com", "password": "CorrectHorseBattery1!"},
+        ).status_code == 201
+        assert client.post(
+            "/api/v1/auth/login",
+            json={"email": "delete-admin@example.com", "password": "CorrectHorseBattery1!"},
+        ).status_code == 200
+        csrf = {"X-CSRF-Token": client.cookies.get("ft_csrf")}
+
         # Create subject and upload image
         subj_resp = client.post(
             "/api/v1/dataset/subjects",
@@ -170,6 +184,7 @@ def test_api_privacy_deletion(env_setup, sample_png_bytes: bytes):
                 "consent_date": str(date.today()),
                 "purpose": "evaluation",
             },
+            headers=csrf,
         )
         assert subj_resp.status_code == 201
         subject_id = subj_resp.json()["id"]
@@ -177,11 +192,16 @@ def test_api_privacy_deletion(env_setup, sample_png_bytes: bytes):
         img_resp = client.post(
             f"/api/v1/dataset/subjects/{subject_id}/images",
             files={"file": ("face.png", sample_png_bytes, "image/png")},
+            headers=csrf,
         )
         assert img_resp.status_code == 201
 
         # Delete subject
-        del_resp = client.delete(f"/api/v1/dataset/subjects/{subject_id}")
+        del_resp = client.post(
+            f"/api/v1/deletion/subjects/{subject_id}",
+            json={"confirm": True, "reason": "Test privacy deletion"},
+            headers=csrf,
+        )
         assert del_resp.status_code == 200
         receipt = del_resp.json()
         assert receipt["status"] == "verified_deleted"
@@ -205,10 +225,22 @@ def test_api_shred_requires_confirmation(env_setup):
 
     app = FastAPI()
     register_exception_handlers(app)
+    app.include_router(auth_router, prefix="/api/v1")
     app.include_router(dataset_router, prefix="/api/v1")
+    app.include_router(deletion_router, prefix="/api/v1")
     app.dependency_overrides[get_db] = override_get_db
 
     with TestClient(app) as client:
+        assert client.post(
+            "/api/v1/auth/register",
+            json={"email": "shred-admin@example.com", "password": "CorrectHorseBattery1!"},
+        ).status_code == 201
+        assert client.post(
+            "/api/v1/auth/login",
+            json={"email": "shred-admin@example.com", "password": "CorrectHorseBattery1!"},
+        ).status_code == 200
+        csrf = {"X-CSRF-Token": client.cookies.get("ft_csrf")}
+
         # Create subject
         subj_resp = client.post(
             "/api/v1/dataset/subjects",
@@ -218,20 +250,23 @@ def test_api_shred_requires_confirmation(env_setup):
                 "consent_date": str(date.today()),
                 "purpose": "evaluation",
             },
+            headers=csrf,
         )
         subject_id = subj_resp.json()["id"]
 
         # Attempt shred with confirm=False must be rejected (HTTP 422)
         bad_shred = client.post(
-            f"/api/v1/dataset/subjects/{subject_id}/shred",
+            f"/api/v1/deletion/subjects/{subject_id}",
             json={"confirm": False},
+            headers=csrf,
         )
         assert bad_shred.status_code == 422
 
         # Valid shred with confirm=True succeeds
         good_shred = client.post(
-            f"/api/v1/dataset/subjects/{subject_id}/shred",
+            f"/api/v1/deletion/subjects/{subject_id}",
             json={"confirm": True, "reason": "Confirmed consent withdrawal"},
+            headers=csrf,
         )
         assert good_shred.status_code == 200
         assert good_shred.json()["status"] == "verified_deleted"

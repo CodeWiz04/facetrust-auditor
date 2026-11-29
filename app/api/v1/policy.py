@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, require_roles
+from app.api.deps import get_db, require_csrf, require_roles, require_roles_audited
 from app.core.rate_limit import client_ip
 from app.models.user import User, UserRole
 from app.schemas.policy import (
@@ -45,7 +45,8 @@ def get_policy(
 def update_policy(
     payload: PolicyUpdateRequest,
     request: Request,
-    actor: User = Depends(_admins_only),
+    actor: User = Depends(require_roles_audited("policy.change", UserRole.ADMIN.value)),
+    _csrf: None = Depends(require_csrf),
     db: Session = Depends(get_db),
 ) -> PolicyUpdateResponse:
     """Apply validated policy configuration changes. Only allow-listed keys can be modified."""
@@ -56,6 +57,8 @@ def update_policy(
         actor_id=actor.id,
         actor_role=actor.role,
         ip=ip,
+        reason=payload.reason,
+        confirm=payload.confirm,
     )
 
 

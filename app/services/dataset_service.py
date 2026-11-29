@@ -14,6 +14,8 @@ import re
 import uuid
 from pathlib import Path
 
+import numpy as np
+
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -205,25 +207,20 @@ def ingest_subject_image(
         )
         db.add(subject_image)
 
-        # Generate initial biometric embedding (128-dimensional synthetic embedding based on clean hash)
-        dim = 128
-        hash_bytes = bytes.fromhex(validated.clean_ref.replace("sha256:", ""))
-        synthetic_vector = [
-            round(((hash_bytes[i % len(hash_bytes)] / 255.0) * 2.0 - 1.0) * 0.1, 6)
-            for i in range(dim)
-        ]
-        encrypted_token = encrypt_embedding(synthetic_vector)
+        from app.services.embedding_service import extract_and_encrypt_image_embedding
 
-        embedding = BiometricEmbedding(
-            id=str(uuid.uuid4()),
-            image_id=subject_image.id,
-            subject_id=subject.id,
-            model_name="facenet",
-            model_version="1.0.0",
-            encrypted_embedding=encrypted_token,
-            vector_dim=dim,
+        vector, model_name, model_version, dim = extract_and_encrypt_image_embedding(validated)
+        db.add(
+            BiometricEmbedding(
+                id=str(uuid.uuid4()),
+                image_id=subject_image.id,
+                subject_id=subject.id,
+                model_name=model_name,
+                model_version=model_version,
+                encrypted_embedding=encrypt_embedding(vector),
+                vector_dim=dim,
+            )
         )
-        db.add(embedding)
 
         db.commit()
     except Exception:

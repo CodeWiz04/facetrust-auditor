@@ -18,13 +18,14 @@ from app.core.rate_limit import client_ip, enforce
 from app.models.user import User, UserRole
 from app.schemas.dataset import (
     ConsentWithdrawRequest,
+    EmbeddingMetadataResponse,
     ImageListResponse,
     ImageUploadResponse,
     SubjectCreate,
     SubjectListResponse,
     SubjectResponse,
 )
-from app.services import dataset_service, policy_service
+from app.services import dataset_service, embedding_service, policy_service
 from engine.errors import EngineError
 
 router = APIRouter(prefix="/dataset", tags=["dataset"])
@@ -117,6 +118,26 @@ def get_subject(
     """Retrieve details for a single consented subject."""
     subject = dataset_service.get_subject(db, subject_id)
     return _subject_to_response(subject)
+
+
+@router.post(
+    "/subjects/{subject_id}/images/{image_id}/embed",
+    response_model=EmbeddingMetadataResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Extract a dlib face embedding for a stored subject image",
+)
+def embed_subject_image(
+    subject_id: str,
+    image_id: str,
+    request: Request,
+    user: User = Depends(_can_upload),
+    _csrf: None = Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> EmbeddingMetadataResponse:
+    """Run real dlib extraction and replace the encrypted embedding for this image."""
+    enforce(request, "dataset.embed", 30, 60, identity=user.id)
+    metadata = embedding_service.embed_subject_image(db, subject_id, image_id)
+    return EmbeddingMetadataResponse.model_validate(metadata)
 
 
 @router.post(

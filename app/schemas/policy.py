@@ -15,6 +15,16 @@ class PolicyUpdateRequest(BaseModel):
         ...,
         description="Key-value pairs of permitted tunables to update (e.g. {'match_threshold': 0.55, 'target_far': 0.005})",
     )
+    confirm: bool = Field(
+        ...,
+        description="Explicit confirmation required for policy mutation",
+    )
+    reason: str = Field(
+        ...,
+        min_length=5,
+        max_length=500,
+        description="Audit reason for this configuration change",
+    )
 
 
 class ChangeRecord(BaseModel):

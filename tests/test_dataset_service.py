@@ -146,6 +146,7 @@ def test_ingest_image_stores_encrypted_at_rest(
     assert len(image_record.embeddings) == 1
     assert image_record.embeddings[0].vector_dim == 128
     assert len(image_record.embeddings[0].encrypted_embedding) > 0
+    assert image_record.embeddings[0].model_name != "facenet"
 
     ingest_audit = db_session.scalar(
         select(AuditLog).where(AuditLog.event == "IMAGE_INGESTED")

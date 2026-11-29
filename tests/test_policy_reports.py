@@ -13,6 +13,12 @@ from app.models.user import UserRole
 from tests.conftest import ApiHelper
 
 
+def test_system_policy_model_is_removed():
+    import app.models.policy as policy_models
+
+    assert not hasattr(policy_models, "SystemPolicy")
+
+
 @pytest.fixture
 def auth_users(api: ApiHelper):
     """Set up admin and auditor users with active sessions on the full app."""
@@ -67,7 +73,7 @@ def test_update_policy_valid_tunable(auth_users):
     admin: ApiHelper = auth_users["admin"]
     res = admin.client.patch(
         "/api/v1/policy",
-        json={"changes": {"match_threshold": 0.6}},
+        json={"changes": {"match_threshold": 0.6}, "confirm": True, "reason": "Set evaluation operating point"},
         headers=admin.csrf_headers(),
     )
     assert res.status_code == 200
@@ -86,7 +92,7 @@ def test_update_policy_forbidden_key_rejected(auth_users):
     admin: ApiHelper = auth_users["admin"]
     res = admin.client.patch(
         "/api/v1/policy",
-        json={"changes": {"limits.max_image_bytes": 999999}},
+        json={"changes": {"limits.max_image_bytes": 999999}, "confirm": True, "reason": "Reject hard cap mutation"},
         headers=admin.csrf_headers(),
     )
     assert res.status_code in (400, 422)
@@ -97,7 +103,7 @@ def test_update_policy_out_of_range_rejected(auth_users):
     admin: ApiHelper = auth_users["admin"]
     res = admin.client.patch(
         "/api/v1/policy",
-        json={"changes": {"match_threshold": 2.5}},
+        json={"changes": {"match_threshold": 2.5}, "confirm": True, "reason": "Validate range"},
         headers=admin.csrf_headers(),
     )
     assert res.status_code in (400, 422)
@@ -109,7 +115,7 @@ def test_update_policy_no_changes_no_version_bump(auth_users):
     # First set a known value
     admin.client.patch(
         "/api/v1/policy",
-        json={"changes": {"match_threshold": 0.5}},
+        json={"changes": {"match_threshold": 0.5}, "confirm": True, "reason": "Reset known value"},
         headers=admin.csrf_headers(),
     )
     # Get the current version
@@ -119,12 +125,52 @@ def test_update_policy_no_changes_no_version_bump(auth_users):
     # Apply the exact same value again
     res = admin.client.patch(
         "/api/v1/policy",
-        json={"changes": {"match_threshold": 0.5}},
+        json={"changes": {"match_threshold": 0.5}, "confirm": True, "reason": "No-op policy check"},
         headers=admin.csrf_headers(),
     )
     assert res.status_code == 200
     assert res.json()["changes"] == []
     assert res.json()["config_version"] == version_before
+
+
+def test_policy_update_accepts_all_tunables(auth_users):
+    admin: ApiHelper = auth_users["admin"]
+    res = admin.client.patch(
+        "/api/v1/policy",
+        json={
+            "changes": {
+                "liveness.blur_min": 120.0,
+                "liveness.hf_max": 0.80,
+                "liveness.glare_max": 0.03,
+                "liveness.bright_min": 55.0,
+                "liveness.bright_max": 205.0,
+                "liveness.votes_required": 2,
+                "min_group_n": 30,
+            },
+            "confirm": True,
+            "reason": "Tune complete approved liveness and subgroup policy",
+        },
+        headers=admin.csrf_headers(),
+    )
+    assert res.status_code == 200
+    assert len(res.json()["changes"]) >= 1
+
+
+def test_policy_update_requires_confirmation_and_reason(auth_users):
+    admin: ApiHelper = auth_users["admin"]
+    no_confirm = admin.client.patch(
+        "/api/v1/policy",
+        json={"changes": {"target_far": 0.02}, "confirm": False, "reason": "Policy test"},
+        headers=admin.csrf_headers(),
+    )
+    assert no_confirm.status_code in (400, 422)
+
+    no_reason = admin.client.patch(
+        "/api/v1/policy",
+        json={"changes": {"target_far": 0.02}, "confirm": True},
+        headers=admin.csrf_headers(),
+    )
+    assert no_reason.status_code == 422
 
 
 # ---------------------------------------------------------------------------
@@ -188,7 +234,7 @@ def test_policy_history_lists_versions(auth_users):
     # Trigger a policy update so there are at least 2 versions
     admin.client.patch(
         "/api/v1/policy",
-        json={"changes": {"match_threshold": 0.58}},
+        json={"changes": {"match_threshold": 0.58}, "confirm": True, "reason": "Create policy history"},
         headers=admin.csrf_headers(),
     )
     res = auditor.client.get("/api/v1/policy/history")
