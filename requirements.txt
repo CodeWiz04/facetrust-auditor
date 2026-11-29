@@ -2,7 +2,7 @@ numpy
 pandas
 opencv-python-headless
 Pillow
-cryptography
+cryptography==45.0.7
 python-dotenv
 matplotlib
 pytest
