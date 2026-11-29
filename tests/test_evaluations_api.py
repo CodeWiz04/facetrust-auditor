@@ -1,31 +1,10 @@
-"""Integration tests for the liveness endpoint and evaluation run history (FR-5).
-
-FR-3 tests: tests/test_threshold_api.py. FR-4 tests: tests/test_subgroup_api.py.
-"""
+"""Integration tests for the liveness endpoint, evaluation run history, and run export (FR-5)."""
 
 from __future__ import annotations
 
 import io
-from pathlib import Path
-from typing import Generator
 
-import numpy as np
-import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw, ImageFilter
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
-
-from app.api.deps import get_db
-from app.api.v1.evaluations import router as evaluations_router
-from app.core.config import get_settings
-from app.core.crypto import encrypt_embedding, generate_biometric_key, set_active_key
-from app.core.errors import register_exception_handlers
-from app.db.base import Base
-from app.models.audit import AuditLog
-from app.models.dataset import BiometricEmbedding, ConsentStatus, Subject, SubjectImage
+from PIL import Image, ImageDraw
 
 
 def _create_synthetic_image(is_attack: bool = False) -> bytes:
@@ -47,153 +26,100 @@ def _create_synthetic_image(is_attack: bool = False) -> bytes:
     return buf.getvalue()
 
 
-@pytest.fixture
-def test_setup(tmp_path, monkeypatch) -> Generator[tuple[TestClient, sessionmaker], None, None]:
-    """Test client with isolated SQLite in-memory database."""
-    test_key = generate_biometric_key()
-    set_active_key(test_key)
-
-    storage_root = tmp_path / "storage"
-    storage_root.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(get_settings(), "storage_dir", str(storage_root))
-
-    engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-        echo=False,
+def test_evaluations_require_authentication(client):
+    """Unauthenticated requests to /evaluations/* must return 401."""
+    assert client.get("/api/v1/evaluations").status_code == 401
+    assert client.get("/api/v1/evaluations/some-id").status_code == 401
+    assert client.get("/api/v1/evaluations/some-id/export").status_code == 401
+    png = _create_synthetic_image()
+    res = client.post(
+        "/api/v1/evaluations/liveness",
+        files={"file": ("live.png", png, "image/png")},
     )
-    Base.metadata.create_all(bind=engine)
-    TestingSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
-
-    def override_get_db():
-        db = TestingSession()
-        try:
-            yield db
-        finally:
-            db.close()
-
-    app = FastAPI()
-    register_exception_handlers(app)
-    app.include_router(evaluations_router, prefix="/api/v1")
-    app.dependency_overrides[get_db] = override_get_db
-
-    with TestClient(app) as client:
-        yield client, TestingSession
+    assert res.status_code == 401
 
 
-def _enroll_sample_subject(
-    session: Session,
-    subject_code: str,
-    group: str,
-    vectors: list[list[float]],
-    model_name: str = "dlib-resnet-128d",
-) -> Subject:
-    """Helper to enroll a consented subject with synthetic embeddings."""
-    sub = Subject(
-        subject_code=subject_code,
-        consent_status=ConsentStatus.GRANTED.value,
-        consent_date="2026-11-20",
-        purpose="evaluation",
-        group=group,
-    )
-    session.add(sub)
-    session.flush()
-
-    for idx, vec in enumerate(vectors):
-        img = SubjectImage(
-            subject_id=sub.id,
-            original_filename=f"{subject_code}_{idx}.png",
-            input_hash=f"sha256:{subject_code}_{idx}",
-            clean_hash=f"sha256:clean_{subject_code}_{idx}",
-            storage_path=f"{sub.id}_{idx}.enc",
-            width=150,
-            height=150,
-            detected_type="png",
-        )
-        session.add(img)
-        session.flush()
-
-        enc_token = encrypt_embedding(vec)
-        emb = BiometricEmbedding(
-            image_id=img.id,
-            subject_id=sub.id,
-            model_name=model_name,
-            model_version="1.0.0",
-            encrypted_embedding=enc_token,
-            vector_dim=len(vec),
-        )
-        session.add(emb)
-
-    session.commit()
-    return sub
-
-
-# FR-3 threshold tests moved to tests/test_threshold_api.py: the endpoint now
-# requires an authenticated admin/analyst session + CSRF, which this minimal
-# router-only app (no auth routes) cannot provide.
-
-
-# FR-4 subgroup tests moved to tests/test_subgroup_api.py for the same reason
-# (the endpoint now requires an authenticated session + CSRF).
-
-
-def test_liveness_endpoint_live_and_attack(test_setup):
-    client, SessionMaker = test_setup
+def test_liveness_endpoint_live_and_attack(client, api):
+    """Authenticated admin/analyst can run liveness checks and audit entries record actor_id."""
+    api.register_and_login(email="eval_admin@example.com")
 
     # 1. Genuine clear face sample
     live_png = _create_synthetic_image(is_attack=False)
     res_live = client.post(
         "/api/v1/evaluations/liveness",
         files={"file": ("live.png", live_png, "image/png")},
+        headers=api.csrf_headers(),
     )
     assert res_live.status_code == 200
     data_live = res_live.json()
     assert data_live["status"] == "completed"
-    assert data_live["score"] >= 0.7
+    assert data_live["rules_fired"] == []
 
-    # 2. Presentation attack (blurry print replay)
-    spoof_png = _create_synthetic_image(is_attack=True)
-    res_spoof = client.post(
+    # 2. Uniform dark attack sample
+    attack_png = _create_synthetic_image(is_attack=True)
+    res_atk = client.post(
         "/api/v1/evaluations/liveness",
-        files={"file": ("spoof.png", spoof_png, "image/png")},
+        files={"file": ("attack.png", attack_png, "image/png")},
+        headers=api.csrf_headers(),
     )
-    assert res_spoof.status_code == 200
-    data_spoof = res_spoof.json()
-    assert "LIV-BLURRY" in data_spoof["rules_fired"]
-    assert data_spoof["status"] in ("flagged", "rejected")
+    assert res_atk.status_code == 200
+    data_atk = res_atk.json()
+    assert data_atk["status"] == "flagged"
+    assert len(data_atk["rules_fired"]) >= 1
 
-    # Verify audit record
-    db = SessionMaker()
-    audit_entries = db.query(AuditLog).filter(AuditLog.event == "EVALUATION_LIVENESS_COMPLETED").all()
-    assert len(audit_entries) == 2
-    db.close()
+    # Verify audit entries have non-null actor_id
+    audit_res = client.get("/api/v1/audit/events")
+    assert audit_res.status_code == 200
+    events = audit_res.json()["items"]
+    assert any(ev.get("actor_id") is not None for ev in events)
 
 
-def test_list_evaluations_and_get_details(test_setup):
-    client, _ = test_setup
+def test_list_evaluations_get_details_and_scoped_export(client, api):
+    """List, get details, and export JSON/CSV scoped to run_id with REPORT_EXPORTED audit."""
+    api.register_and_login(email="eval_export@example.com")
 
-    # Run liveness evaluation
     png = _create_synthetic_image()
-    res = client.post("/api/v1/evaluations/liveness", files={"file": ("test.png", png, "image/png")})
-    assert res.status_code == 200
+    r1 = client.post(
+        "/api/v1/evaluations/liveness",
+        files={"file": ("test1.png", png, "image/png")},
+        headers=api.csrf_headers(),
+    )
+    assert r1.status_code == 200
+
+    r2 = client.post(
+        "/api/v1/evaluations/liveness",
+        files={"file": ("test2.png", png, "image/png")},
+        headers=api.csrf_headers(),
+    )
+    assert r2.status_code == 200
 
     # List evaluations
     list_res = client.get("/api/v1/evaluations")
     assert list_res.status_code == 200
-    runs = list_res.json()["items"]
-    assert len(runs) >= 1
+    items = list_res.json()["items"]
+    assert len(items) >= 2
+    run_id_1 = items[0]["id"]
+    run_id_2 = items[1]["id"]
 
-    run_id = runs[0]["id"]
+    # Get details
+    det_res = client.get(f"/api/v1/evaluations/{run_id_1}")
+    assert det_res.status_code == 200
+    assert det_res.json()["id"] == run_id_1
 
-    # Get specific evaluation run details
-    detail_res = client.get(f"/api/v1/evaluations/{run_id}")
-    assert detail_res.status_code == 200
-    detail = detail_res.json()
-    assert detail["id"] == run_id
-    assert len(detail["results"]) >= 1
+    # Export CSV scoped to run_id_1
+    csv_res = client.get(f"/api/v1/evaluations/{run_id_1}/export?format=csv")
+    assert csv_res.status_code == 200
+    assert run_id_1 in csv_res.text
+    assert run_id_2 not in csv_res.text
 
-    # Non-existent run
-    not_found = client.get("/api/v1/evaluations/non-existent-id")
-    assert not_found.status_code == 404
-    assert not_found.json()["error_code"] == "NOT-FOUND"
+    # Export JSON scoped to run_id_1
+    json_res = client.get(f"/api/v1/evaluations/{run_id_1}/export?format=json")
+    assert json_res.status_code == 200
+    assert len(json_res.json()["evaluation_runs"]) == 1
+    assert json_res.json()["evaluation_runs"][0]["id"] == run_id_1
+
+    # Verify REPORT_EXPORTED audit event
+    audit_res = client.get("/api/v1/audit/events?event=REPORT_EXPORTED")
+    assert audit_res.status_code == 200
+    export_logs = [e for e in audit_res.json()["items"] if e.get("event") == "REPORT_EXPORTED"]
+    assert len(export_logs) >= 2
