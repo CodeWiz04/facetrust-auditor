@@ -40,13 +40,39 @@ from engine.errors import EngineError
 def execute_privacy_deletion(
     db: Session,
     subject_id: str,
-    request_data: SubjectDeletionRequest | None = None,
+    request_data: SubjectDeletionRequest,
     actor_id: str | None = None,
     actor_role: str | None = None,
     ip: str | None = None,
 ) -> DeletionReceipt:
-    """Permanently shred all biometrics and purge records for a subject (FR-6)."""
+    """Permanently shred all biometrics and purge records for a subject (FR-6).
+
+    `request_data` is mandatory. High-impact erasure must never rely on a
+    hard-coded confirmation or on an implicit default. The confirmation check
+    runs before any file is touched or any row is deleted.
+    """
     timer = Timer()
+
+    # 0. Fail closed before any destructive action. A caller that cannot supply
+    #    a request object, or that supplies confirm != True, is rejected and the
+    #    denial is written to the append-only audit chain.
+    if request_data is None or request_data.confirm is not True:
+        audit.record(
+            db,
+            event="DELETION_FAILED",
+            actor_id=actor_id,
+            actor_role=actor_role,
+            ip=ip,
+            payload={
+                "target": subject_id[:32],
+                "error_code": "CFG-CONFIRMATION-REQUIRED",
+                "reason": "Explicit request_data.confirm=True is required",
+            },
+        )
+        raise AppError(
+            "CFG-CONFIRMATION-REQUIRED",
+            detail="Deletion requires request_data.confirm to be True",
+        )
 
     # 1. Fetch subject
     subject = db.scalar(
@@ -106,7 +132,7 @@ def execute_privacy_deletion(
     subject_hash = create_subject_pseudonym(subject.subject_code)
     deleted_timestamp = utcnow()
     deleted_iso = utc_iso(deleted_timestamp)
-    reason = request_data.reason if request_data else "Consent revoked / Right to be forgotten"
+    reason = request_data.reason or "Consent revoked / Right to be forgotten"
 
     tombstone_hash = compute_tombstone_hash(
         subject_hash=subject_hash,
@@ -118,7 +144,7 @@ def execute_privacy_deletion(
 
     # 4. Engine evaluation: explainable Decision with named rules
     decision, _ = evaluate_deletion_request(
-        confirm=True,
+        confirm=request_data.confirm,
         subject_found=True,
         images_count=shredded_count,
         embeddings_count=embeddings_count,

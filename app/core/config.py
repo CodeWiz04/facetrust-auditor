@@ -19,6 +19,15 @@ INSECURE_DEFAULT_SECRET = (
     "change-this-in-production-to-a-secure-random-32-byte-hex-string"
 )
 
+# Fernet keys that were published in earlier revisions of `.env.example`,
+# documentation, or test fixtures. They are public, so they are unsafe for any
+# real deployment and are rejected by `validate_for_runtime()` in production.
+PUBLISHED_EXAMPLE_KEYS: frozenset[str] = frozenset(
+    {
+        "cR9q82ftW2RUlofawQkkJXkRwhf1_dGhJ0y5l10Q41I=",
+    }
+)
+
 
 class Settings(BaseSettings):
     """Typed, validated application settings."""
@@ -100,6 +109,8 @@ class Settings(BaseSettings):
             problems.append("SECRET_KEY is the public placeholder")
         if not self.biometric_encryption_key:
             problems.append("BIOMETRIC_ENCRYPTION_KEY is not set")
+        if self.biometric_encryption_key in PUBLISHED_EXAMPLE_KEYS:
+            problems.append("BIOMETRIC_ENCRYPTION_KEY is a published example key")
         if not self.cookie_secure:
             problems.append("COOKIE_SECURE is false (cookies sent over HTTP)")
         return problems
@@ -108,7 +119,7 @@ class Settings(BaseSettings):
         """Hard-fail unsafe production configuration.
 
         Development and testing can run with placeholders, but production
-        must have real secrets and secure cookies.
+        must have real secrets, secure cookies, and a non-published key.
         """
         if not self.is_production:
             return
@@ -122,6 +133,13 @@ class Settings(BaseSettings):
             raise RuntimeError("SECRET_KEY is too weak for production")
         if not self.biometric_encryption_key:
             raise RuntimeError("BIOMETRIC_ENCRYPTION_KEY is required in production")
+        if self.biometric_encryption_key in PUBLISHED_EXAMPLE_KEYS:
+            raise RuntimeError(
+                "Refusing to start in production with a published example "
+                "BIOMETRIC_ENCRYPTION_KEY. Generate a fresh key with: "
+                "python -c \"from cryptography.fernet import Fernet; "
+                "print(Fernet.generate_key().decode())\""
+            )
         if not self.cookie_secure:
             raise RuntimeError("COOKIE_SECURE must be true in production (HTTPS only)")
 
