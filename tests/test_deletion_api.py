@@ -4,18 +4,19 @@ Uses the full app (conftest `client` / `api` fixtures).
 
 Evaluation-case mapping:
   T6      Consent controls & permanent deletion -> test_admin_executes_confirmed_deletion,
-                                                   test_withdrawn_consent_permanently_shredded
+                                                    test_withdrawn_consent_permanently_shredded
   T-final Malformed / unauthorized / safe failure -> test_unauthenticated_deletion_rejected,
-                                                   test_missing_csrf_rejected,
-                                                   test_auditor_cannot_delete_and_denial_audited,
-                                                   test_unconfirmed_deletion_rejected,
-                                                   test_rate_limit_on_deletion
+                                                    test_missing_csrf_rejected,
+                                                    test_auditor_cannot_delete_and_denial_audited,
+                                                    test_unconfirmed_deletion_rejected,
+                                                    test_rate_limit_on_deletion
+  P0-3    Service-level confirmation guard        -> test_service_requires_request_data_argument,
+                                                    test_service_rejects_unconfirmed_request_with_stable_code
 """
 
 from __future__ import annotations
 
 import json
-from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -25,9 +26,12 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.crypto import encrypt_embedding
+from app.core.errors import AppError
 from app.db.session import SessionLocal
 from app.models.audit import AuditLog
 from app.models.dataset import BiometricEmbedding, ConsentStatus, Subject, SubjectImage
+from app.schemas.deletion import SubjectDeletionRequest
+from app.services import deletion_service
 from tests.conftest import ApiHelper
 
 ADMIN = "admin@example.com"
@@ -344,3 +348,57 @@ def test_rate_limit_on_deletion(admin: ApiHelper):
     # First 10 are 404 (subject not found), 11th and 12th are 429
     assert codes[:10] == [404] * 10
     assert codes[10] == 429
+
+
+# --------------------------------------------------------------------------- Service-level confirmation guard (P0-3)
+def test_service_requires_request_data_argument():
+    """`request_data` is mandatory; no implicit confirmation path remains."""
+    sub_id, paths = seed_subject_with_biometrics("SUB-NO-REQUEST")
+
+    with SessionLocal() as db:
+        with pytest.raises(TypeError):
+            deletion_service.execute_privacy_deletion(db=db, subject_id=sub_id)
+
+    # Nothing was destroyed.
+    for p in paths:
+        assert p.exists()
+    with SessionLocal() as db:
+        assert db.scalar(select(Subject).where(Subject.id == sub_id)) is not None
+
+
+def test_service_rejects_unconfirmed_request_with_stable_code():
+    """confirm != True raises CFG-CONFIRMATION-REQUIRED before any destruction."""
+    sub_id, paths = seed_subject_with_biometrics("SUB-SVC-UNCONFIRMED")
+
+    # model_construct bypasses the Pydantic validator so that the service guard
+    # itself is exercised directly.
+    unconfirmed = SubjectDeletionRequest.model_construct(confirm=False, reason=None)
+
+    with SessionLocal() as db:
+        with pytest.raises(AppError) as exc_info:
+            deletion_service.execute_privacy_deletion(
+                db=db,
+                subject_id=sub_id,
+                request_data=unconfirmed,
+                actor_id="svc-actor-1",
+                actor_role="admin",
+                ip="127.0.0.1",
+            )
+
+    assert exc_info.value.code == "CFG-CONFIRMATION-REQUIRED"
+    assert exc_info.value.status_code == 400
+
+    # No forensic shredding and no DB deletion happened.
+    for p in paths:
+        assert p.exists()
+    with SessionLocal() as db:
+        assert db.scalar(select(Subject).where(Subject.id == sub_id)) is not None
+        denial = db.scalars(
+            select(AuditLog)
+            .where(AuditLog.event == "DELETION_FAILED")
+            .order_by(AuditLog.seq.desc())
+        ).first()
+        assert denial is not None
+        assert json.loads(denial.payload_json)["error_code"] == "CFG-CONFIRMATION-REQUIRED"
+        assert denial.actor_id == "svc-actor-1"
+        assert denial.actor_id is not None
