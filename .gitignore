@@ -10,7 +10,8 @@ secrets/
 secrets.json
 
 # ===== Private / biometric data (never commit) =====
-# Only the sanitized, consented samples in fixtures/sample_images/ are allowed.
+# Only synthetic, sanitized fixtures in fixtures/ are allowed in Git.
+# Real subject images, consent forms, and private embeddings stay offline.
 data/
 data/private/
 embeddings/
@@ -18,6 +19,10 @@ uploads/
 quarantine/
 exports/
 reports/private/
+fixtures/private/
+fixtures/sample_images/
+fixtures/**/*_original.*
+fixtures/**/*.exif
 *.npy
 *.npz
 *.enc

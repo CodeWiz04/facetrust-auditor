@@ -1,0 +1,268 @@
+{
+  "generated_at": "2026-11-29T08:23:41.216166+00:00",
+  "repository": "CodeWiz04/facetrust-auditor",
+  "specification": "Proposal 20 - FaceTrust Auditor",
+  "owner": "Abdul Hadi",
+  "scope": [
+    "FR-4 subgroup metrics (T5)",
+    "FR-5 basic liveness cues (T3, T4)"
+  ],
+  "database_url": "sqlite:///C:/Users/Hadi/AppData/Local/Temp/facetrust_evaluation_suite.sqlite3",
+  "summary": {
+    "total_cases": 6,
+    "passed": 6,
+    "failed": 0,
+    "audit_chain_ok": true,
+    "audit_entries": 13
+  },
+  "cases": [
+    {
+      "case_id": "FR4-T5-01",
+      "functional_requirement": "FR-4",
+      "test_case": "T5",
+      "scenario": "balanced demographic subgroup audit",
+      "input": {
+        "fixture": "synthetic consented embeddings",
+        "description": "70 synthetic consented subjects, two groups, 3 embeddings each",
+        "model_name": "synthetic-fixture-64d",
+        "model_version": "1.0.0"
+      },
+      "expected_result": "status=completed; no unresolved disparity rule",
+      "actual_result": {
+        "status": "completed",
+        "severity": "info",
+        "rules_fired": [],
+        "recommended_action": "No action required: error rates are within tolerance across groups.",
+        "max_frr_gap": 0.0,
+        "max_far_gap": 0.0
+      },
+      "evidence": {
+        "run_id": "09bbe9fc-df7a-4bc6-9fb1-c3d214c03bc8",
+        "decision_id": "7c4c8a1d-3030-42a9-b776-91307283601f",
+        "config_hash": "08176603b58f33f20cab66ad3dd67ee6b653a87bc862b9230f6b2c689db0bea3",
+        "summary": "Audited 2 demographic subgroups at operating threshold 0.5000 (policy). Maximum FRR gap: 0.00%, Maximum FAR gap: 0.00%. Demographic performance is within tolerance across evaluated groups.",
+        "engine_version": "fr4-subgroup-1.0.0"
+      },
+      "pass_fail": "PASS"
+    },
+    {
+      "case_id": "FR5-T3-01",
+      "functional_requirement": "FR-5",
+      "test_case": "T3 control",
+      "scenario": "normal lighting",
+      "input": {
+        "fixture": "live_normal.png",
+        "description": "sharp face-like synthetic image with normal luminance",
+        "policy_changes": "default policy"
+      },
+      "expected_result": "status=completed; outcome=GENUINE_LIVE_SAMPLE; rules>=none",
+      "actual_result": {
+        "status": "completed",
+        "result": "genuine",
+        "outcome": "GENUINE_LIVE_SAMPLE",
+        "rules_fired": [],
+        "reasons": [
+          "[NORMAL-LIVE] All liveness cues passed (sharpness=554.2, glare=0.0000, brightness=143.1)"
+        ],
+        "recommended_action": "accept_as_live_candidate",
+        "liveness_score": 1.0,
+        "severity": "info"
+      },
+      "evidence": {
+        "run_id": null,
+        "decision_id": "f1e68b4a-58a4-4b4d-bd11-1156398653dc",
+        "config_hash": "08176603b58f33f20cab66ad3dd67ee6b653a87bc862b9230f6b2c689db0bea3",
+        "metrics": {
+          "blur_variance": 554.24,
+          "hf_ratio": 0.6116,
+          "glare_ratio": 0.0,
+          "mean_brightness": 143.06,
+          "attack_votes": 0.0,
+          "liveness_score": 1.0
+        },
+        "engine_version": "0.1.0",
+        "latency_ms": 2.223
+      },
+      "pass_fail": "PASS"
+    },
+    {
+      "case_id": "FR5-T3-02",
+      "functional_requirement": "FR-5",
+      "test_case": "T3",
+      "scenario": "dim lighting variation",
+      "input": {
+        "fixture": "t3_dim.png",
+        "description": "sharp but underexposed; fires lighting rule without blur",
+        "policy_changes": {
+          "liveness.votes_required": 1
+        }
+      },
+      "expected_result": "status=flagged; outcome=LIGHTING_VARIATION_DETECTED; rules>=['LIV-TOO-DARK']",
+      "actual_result": {
+        "status": "flagged",
+        "result": "suspicious",
+        "outcome": "LIGHTING_VARIATION_DETECTED",
+        "rules_fired": [
+          "LIV-TOO-DARK"
+        ],
+        "reasons": [
+          "[T3-LIGHTING] Image is underexposed for reliable verification (mean brightness 44.4 < threshold 60.0)"
+        ],
+        "recommended_action": "manual_review_or_retry",
+        "liveness_score": 0.75,
+        "severity": "medium"
+      },
+      "evidence": {
+        "run_id": null,
+        "decision_id": "f41f1d18-6a56-454a-98c8-318755db5cd7",
+        "config_hash": "712f90b46c62fed3696827e343368de75533c23e2c54fd050cb77889b4cb5ef8",
+        "metrics": {
+          "blur_variance": 253.35,
+          "hf_ratio": 0.7421,
+          "glare_ratio": 0.0,
+          "mean_brightness": 44.44,
+          "attack_votes": 1.0,
+          "liveness_score": 0.75
+        },
+        "engine_version": "0.1.0",
+        "latency_ms": 2.284
+      },
+      "pass_fail": "PASS"
+    },
+    {
+      "case_id": "FR5-T3-03",
+      "functional_requirement": "FR-5",
+      "test_case": "T3",
+      "scenario": "harsh/overexposed lighting",
+      "input": {
+        "fixture": "t3_harsh.png",
+        "description": "sharp but overexposed; no saturated glare patch",
+        "policy_changes": {
+          "liveness.votes_required": 1
+        }
+      },
+      "expected_result": "status=flagged; outcome=LIGHTING_VARIATION_DETECTED; rules>=['LIV-TOO-BRIGHT']",
+      "actual_result": {
+        "status": "flagged",
+        "result": "suspicious",
+        "outcome": "LIGHTING_VARIATION_DETECTED",
+        "rules_fired": [
+          "LIV-TOO-BRIGHT"
+        ],
+        "reasons": [
+          "[T3-LIGHTING] Image is overexposed / washed out (mean brightness 220.4 > threshold 200.0)"
+        ],
+        "recommended_action": "manual_review_or_retry",
+        "liveness_score": 0.75,
+        "severity": "medium"
+      },
+      "evidence": {
+        "run_id": null,
+        "decision_id": "4b897bf7-64b9-4ecc-8032-23db99d209f2",
+        "config_hash": "699e368cd07c405e9ed3fce63ba02d3f0fde0c7582823a8ebcf070103449c251",
+        "metrics": {
+          "blur_variance": 250.57,
+          "hf_ratio": 0.6062,
+          "glare_ratio": 0.0,
+          "mean_brightness": 220.44,
+          "attack_votes": 1.0,
+          "liveness_score": 0.75
+        },
+        "engine_version": "0.1.0",
+        "latency_ms": 2.324
+      },
+      "pass_fail": "PASS"
+    },
+    {
+      "case_id": "FR5-T4-01",
+      "functional_requirement": "FR-5",
+      "test_case": "T4",
+      "scenario": "printed-image simulation",
+      "input": {
+        "fixture": "t4_printed.png",
+        "description": "softened low-contrast print-like replay",
+        "policy_changes": "default policy"
+      },
+      "expected_result": "status=flagged; outcome=PRESENTATION_ATTACK_DETECTED; rules>=['LIV-BLURRY']",
+      "actual_result": {
+        "status": "flagged",
+        "result": "suspicious",
+        "outcome": "PRESENTATION_ATTACK_DETECTED",
+        "rules_fired": [
+          "LIV-BLURRY",
+          "LIV-TOO-DARK"
+        ],
+        "reasons": [
+          "[T4-PRESENTATION] Image sharpness too low for live presentation (Laplacian variance 0.2 < threshold 100.0)",
+          "[T3-LIGHTING] Image is underexposed for reliable verification (mean brightness 48.3 < threshold 60.0)"
+        ],
+        "recommended_action": "manual_review_or_retry",
+        "liveness_score": 0.5,
+        "severity": "high"
+      },
+      "evidence": {
+        "run_id": null,
+        "decision_id": "7a6e7a94-817c-47af-9764-68ccf320de7e",
+        "config_hash": "e1f43e26954a220ee23c73e49e45c49d689689b02d247fc71230cd19c39561bc",
+        "metrics": {
+          "blur_variance": 0.22,
+          "hf_ratio": 0.1819,
+          "glare_ratio": 0.0,
+          "mean_brightness": 48.29,
+          "attack_votes": 2.0,
+          "liveness_score": 0.5
+        },
+        "engine_version": "0.1.0",
+        "latency_ms": 2.533
+      },
+      "pass_fail": "PASS"
+    },
+    {
+      "case_id": "FR5-T4-02",
+      "functional_requirement": "FR-5",
+      "test_case": "T4",
+      "scenario": "screen-replay simulation",
+      "input": {
+        "fixture": "t4_screen_replay.png",
+        "description": "display grid/moire pattern with glossy glare patch",
+        "policy_changes": {
+          "liveness.hf_max": 0.6743,
+          "liveness.glare_max": 0.01
+        }
+      },
+      "expected_result": "status=flagged; outcome=PRESENTATION_ATTACK_DETECTED; rules>=['LIV-SCREEN-MOIRE', 'LIV-GLARE-DETECTED']",
+      "actual_result": {
+        "status": "flagged",
+        "result": "suspicious",
+        "outcome": "PRESENTATION_ATTACK_DETECTED",
+        "rules_fired": [
+          "LIV-SCREEN-MOIRE",
+          "LIV-GLARE-DETECTED"
+        ],
+        "reasons": [
+          "[T4-PRESENTATION] High-frequency periodic texture detected hinting at screen replay (HF ratio 0.724 > threshold 0.674)",
+          "[T4-PRESENTATION] Excessive specular highlights detected on surface (glare ratio 0.0430 > threshold 0.0100)"
+        ],
+        "recommended_action": "manual_review_or_retry",
+        "liveness_score": 0.5,
+        "severity": "high"
+      },
+      "evidence": {
+        "run_id": null,
+        "decision_id": "75a3645b-7ca2-42b7-86dc-12b002089412",
+        "config_hash": "6694ef0c3280e5b24e80f1859ebc8603b0c6698424fdf490f90a13a4caa621c5",
+        "metrics": {
+          "blur_variance": 5763.72,
+          "hf_ratio": 0.7243,
+          "glare_ratio": 0.04302,
+          "mean_brightness": 116.56,
+          "attack_votes": 2.0,
+          "liveness_score": 0.5
+        },
+        "engine_version": "0.1.0",
+        "latency_ms": 2.166
+      },
+      "pass_fail": "PASS"
+    }
+  ]
+}
