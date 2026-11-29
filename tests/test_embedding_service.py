@@ -51,3 +51,18 @@ def test_missing_backend_uses_explicit_pixel_descriptor(monkeypatch):
     assert version == "1.0.0"
     assert dim == 128
     assert len(vector) == 128
+
+
+def test_embedding_endpoint_requires_authentication(client):
+    response = client.post(
+        "/api/v1/dataset/subjects/subject-id/images/image-id/embed"
+    )
+    assert response.status_code == 401
+
+
+def test_embedding_endpoint_requires_csrf(api):
+    api.register_and_login("embedding-admin@example.com")
+    response = api.client.post(
+        "/api/v1/dataset/subjects/subject-id/images/image-id/embed"
+    )
+    assert response.status_code == 403
