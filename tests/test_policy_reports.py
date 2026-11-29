@@ -13,6 +13,12 @@ from app.models.user import UserRole
 from tests.conftest import ApiHelper
 
 
+def test_system_policy_model_is_removed():
+    import app.models.policy as policy_models
+
+    assert not hasattr(policy_models, "SystemPolicy")
+
+
 @pytest.fixture
 def auth_users(api: ApiHelper):
     """Set up admin and auditor users with active sessions on the full app."""
