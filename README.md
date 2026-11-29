@@ -9,3 +9,10 @@ python -m uvicorn app.main:app --reload --port 8000
 ```
 
 For dlib-based 128-d face embeddings, install `requirements-face.txt` on a compatible environment.
+
+## Verification
+
+```powershell
+python -m pytest -q
+python scripts/run_evaluation_suite.py
+```
