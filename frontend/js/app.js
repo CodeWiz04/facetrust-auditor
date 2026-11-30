@@ -3,29 +3,43 @@
  * Wires reactive UI, telemetry, charts, role-based views, and security workflows
  */
 
-import { api } from './api.js';
-import { renderDisparityChart, renderLivenessMeters, renderThresholdCurve, renderVectorHeatmap } from './charts.js';
+import { api, describeApiError } from './api.js';
+import { renderDisparityChart, renderThresholdCurve } from './charts.js';
 import { APP_CONFIG } from './config.js';
 import {
   calculateThresholdCurves,
-  compareVectors,
   computeConfigHash,
-  computeSubgroupBiasMetrics,
-  evaluateLivenessCues,
-  generateSyntheticEmbedding,
-  preValidateImageFile,
-  sha256
+  computeSubgroupBiasMetrics
 } from './engine.js';
 import { EVALUATION_TESTS } from './evaluations.js';
 import { Icons } from './icons.js';
 import { downloadCsvEvaluation, downloadJsonReport, generateSanitizedAuditPackage } from './reports.js';
-import { getBenchmarkBiasDataset, SPOOF_TEST_SCENARIOS } from './samples.js';
+import { getBenchmarkBiasDataset } from './samples.js';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, ch => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[ch]));
 }
+
+function shortHash(value, n = 18) {
+  const text = String(value ?? '');
+  return text.length > n ? `${text.slice(0, n)}…` : text;
+}
+
+function fmtTime(value) {
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString();
+}
+
+const LIVENESS_CUE_LABELS = {
+  blur_variance: 'Sharpness (Laplacian variance)',
+  hf_ratio: 'High-frequency ratio (moiré)',
+  glare_ratio: 'Glare ratio (saturated pixels)',
+  mean_brightness: 'Mean brightness',
+  attack_votes: 'Rule votes',
+  liveness_score: 'Liveness score'
+};
 
 class AppController {
   constructor() {
@@ -34,12 +48,11 @@ class AppController {
     this.currentConfigHash = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     this.evaluationResults = [];
     
-    // Probe & Gallery Embeddings State
-    this.probeEmbedding = generateSyntheticEmbedding("sha256:4a8b79e2c10b4290f1190bc117a221f7cba00192e8fa01726a2bc417081eefaa");
-    this.galleryEmbedding = generateSyntheticEmbedding("sha256:4a8b79e2c10b4290f1190bc117a221f7cba00192e8fa01726a2bc417081eefaa", 1);
-    
-    // Selected Liveness Scenario
-    this.activeLivenessScenario = SPOOF_TEST_SCENARIOS[0];
+    // FR-2: subject selected in the Embeddings view, and embedding metadata returned by
+    // POST …/embed this session, keyed by image id (the upload response has no model fields).
+    this.embedSubjectId = null;
+    this.embeddingMeta = new Map();
+    this.embedErrors = new Map();
   }
 
   async init() {
@@ -273,8 +286,21 @@ class AppController {
       });
       fileInput.addEventListener('change', (e) => {
         this.handleFileSelect(e);
+        e.target.value = ''; // allow re-uploading the same file
+      });
+      dropzone.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          fileInput.click();
+        }
       });
     }
+
+    document.getElementById('embed-subject-select')?.addEventListener('change', (e) => {
+      this.embedSubjectId = e.target.value || null;
+      this.renderEmbeddingsView();
+    });
+    document.getElementById('liveness-run-btn')?.addEventListener('click', () => this.runLivenessCheck());
   }
 
   // Hide controls the server-provided role may not use (task file 0.2 role matrix).
@@ -387,6 +413,7 @@ class AppController {
 
   // --- View 2: Consented Dataset Management (FR-1) ---
   renderDatasetView() {
+    this.populateSubjectSelect(document.getElementById('upload-subject-select'), { includeWithdrawn: true });
     const tbody = document.getElementById('dataset-table-body');
     if (!tbody) return;
 
@@ -420,36 +447,124 @@ class AppController {
     `).join('');
   }
 
-  // --- View 3: Biometric Embeddings (FR-2) ---
-  renderEmbeddingsView() {
-    const probeCanvas = document.getElementById('probe-heatmap-canvas');
-    const galleryCanvas = document.getElementById('gallery-heatmap-canvas');
-    if (probeCanvas) renderVectorHeatmap(probeCanvas, this.probeEmbedding);
-    if (galleryCanvas) renderVectorHeatmap(galleryCanvas, this.galleryEmbedding);
-
-    const match = compareVectors(this.probeEmbedding, this.galleryEmbedding);
-    const threshold = this.activeConfig.match_threshold;
-    const isAccepted = match.cosine >= threshold;
-
-    const scoreDisplay = document.getElementById('embed-cosine-score');
-    if (scoreDisplay) scoreDisplay.innerText = match.cosine.toFixed(4);
-
-    const distDisplay = document.getElementById('embed-euclid-dist');
-    if (distDisplay) distDisplay.innerText = match.euclidean.toFixed(4);
-
-    const decisionBox = document.getElementById('embed-decision-box');
-    if (decisionBox) {
-      decisionBox.className = `explain-box ${isAccepted ? 'success' : 'danger'}`;
-      decisionBox.innerHTML = `
-        <div style="font-weight:700; font-size:13px; color:${isAccepted ? 'var(--accent-emerald)' : 'var(--accent-crimson)'};">
-          ${isAccepted ? 'MATCH ACCEPTED (ALLOW)' : 'MATCH REJECTED (DENY)'}
-        </div>
-        <div style="margin-top:4px; color:#CBD5E1;">
-          Cosine Similarity <strong>${match.cosine.toFixed(4)}</strong> is ${isAccepted ? '>=' : '<'} Operating Threshold <strong>${threshold.toFixed(2)}</strong>.
-          Model: <code>facenet:1.0.0</code> (128-d encrypted vector). Decision is fully explainable and reproducible.
-        </div>
-      `;
+  // Fill a <select> with subjects from the API, keeping the current choice when possible.
+  populateSubjectSelect(select, { includeWithdrawn = false, selected = null } = {}) {
+    if (!select) return null;
+    const previous = selected ?? select.value;
+    const subjects = api.localSubjects.filter(s => includeWithdrawn || s.consent_status === 'granted');
+    if (subjects.length === 0) {
+      select.innerHTML = `<option value="">No subjects available</option>`;
+      select.disabled = true;
+      return null;
     }
+    select.disabled = false;
+    select.innerHTML = subjects.map(s => {
+      const flag = s.consent_status === 'granted' ? '' : ` - consent ${s.consent_status}`;
+      return `<option value="${escapeHtml(s.id)}">${escapeHtml(s.subject_code)} (${escapeHtml(s.group)}, ${Number(s.image_count) || 0} img)${escapeHtml(flag)}</option>`;
+    }).join('');
+    if (subjects.some(s => s.id === previous)) select.value = previous;
+    return select.value || null;
+  }
+
+  // --- View 3: Biometric Embeddings (FR-2) ---
+  async renderEmbeddingsView() {
+    const select = document.getElementById('embed-subject-select');
+    const tbody = document.getElementById('embed-images-body');
+    if (!select || !tbody) return;
+
+    this.embedSubjectId = this.populateSubjectSelect(select, {
+      includeWithdrawn: true,
+      selected: this.embedSubjectId
+    });
+    if (!this.embedSubjectId) {
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#64748B;">
+        ${api.isBackendOnline === false ? 'Backend unreachable - no data.' : 'Register a subject and upload an image first.'}
+      </td></tr>`;
+      return;
+    }
+
+    const subjectId = this.embedSubjectId;
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#64748B;">Loading images…</td></tr>`;
+    let images;
+    try {
+      images = await api.listSubjectImages(subjectId, { quiet: true });
+    } catch (e) {
+      if (subjectId !== this.embedSubjectId) return;
+      tbody.innerHTML = `<tr><td colspan="6" style="color:#FCA5A5;">${escapeHtml(describeApiError(e))}</td></tr>`;
+      return;
+    }
+    if (subjectId !== this.embedSubjectId) return; // selection changed while loading
+
+    if (images.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#64748B;">No images stored for this subject.</td></tr>`;
+      return;
+    }
+
+    const canEmbed = api.can('subject.write');
+    tbody.innerHTML = images.map(img => {
+      const meta = this.embeddingMeta.get(img.id);
+      const err = this.embedErrors.get(img.id);
+      let status;
+      if (err) {
+        status = `<span class="badge badge-danger">FAILED</span><div style="font-size:11px; color:#FCA5A5; margin-top:4px;">${escapeHtml(err)}</div>`;
+      } else if (meta) {
+        status = `<span class="badge badge-success">RE-EXTRACTED</span><div style="font-size:11px; color:#64748B; margin-top:4px;">${escapeHtml(fmtTime(meta.created_at))}</div>`;
+      } else {
+        status = `<span class="badge badge-info">STORED AT UPLOAD</span>`;
+      }
+      let model = `<span style="font-size:11px; color:#64748B;">Not reported by upload</span>`;
+      if (meta) {
+        const fallback = meta.model_name === 'pixel-descriptor-fallback';
+        model = `
+          <div style="font-family:var(--font-mono); font-size:11px;">${escapeHtml(meta.model_name)} <span style="color:#64748B;">v${escapeHtml(meta.model_version)}</span></div>
+          <div style="font-size:11px; color:#64748B;">${escapeHtml(meta.vector_dim)}-d vector</div>
+          ${fallback ? `<div style="font-size:11px; color:var(--accent-amber);">Fallback descriptor - face-recognition backend not installed; not a biometric model.</div>` : ''}`;
+      }
+      const action = canEmbed
+        ? `<button class="btn btn-secondary btn-sm" data-image-id="${escapeHtml(img.id)}" onclick="window.app.embedImage(this.dataset.imageId, this)">Extract embedding</button>`
+        : `<span style="font-size:11px; color:#64748B;">Read-only</span>`;
+      return `
+        <tr>
+          <td>
+            <div style="font-size:12px;">${escapeHtml(img.original_filename)}</div>
+            <div style="font-size:11px; color:#64748B;">${escapeHtml(fmtTime(img.created_at))}</div>
+          </td>
+          <td style="font-family:var(--font-mono); font-size:11px;">${escapeHtml(String(img.detected_type).toUpperCase())} • ${escapeHtml(img.width)}×${escapeHtml(img.height)}</td>
+          <td style="font-family:var(--font-mono); font-size:10px; color:var(--accent-cyan);" title="${escapeHtml(img.clean_hash)}">${escapeHtml(shortHash(img.clean_hash))}</td>
+          <td>${status}</td>
+          <td>${model}</td>
+          <td>${action}</td>
+        </tr>`;
+    }).join('');
+  }
+
+  async embedImage(imageId, button) {
+    const subjectId = this.embedSubjectId;
+    if (!subjectId || !imageId) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Extracting…';
+    }
+    const box = document.getElementById('embed-status-box');
+    try {
+      const meta = await api.embedSubjectImage(subjectId, imageId, { quiet: true });
+      this.embeddingMeta.set(imageId, meta);
+      this.embedErrors.delete(imageId);
+      if (box) {
+        box.className = 'explain-box success';
+        box.textContent = `Embedding extracted with ${meta.model_name} v${meta.model_version} (${meta.vector_dim}-d) and stored encrypted.`;
+        box.hidden = false;
+      }
+    } catch (e) {
+      const text = describeApiError(e);
+      this.embedErrors.set(imageId, text);
+      if (box) {
+        box.className = 'explain-box danger';
+        box.textContent = `Embedding failed - ${text}`;
+        box.hidden = false;
+      }
+    }
+    await this.renderEmbeddingsView();
   }
 
   // --- View 4: Threshold Tuning & ROC (FR-3) ---
@@ -495,35 +610,101 @@ class AppController {
 
   // --- View 6: Presentation Attack Detection (FR-5) ---
   renderLivenessView() {
-    const scenario = this.activeLivenessScenario;
-    const result = evaluateLivenessCues(scenario.cues, this.activeConfig.liveness);
+    const canCheck = api.can('liveness.check');
+    const hint = document.getElementById('liveness-readonly-hint');
+    if (hint) hint.hidden = canCheck;
+  }
 
-    const meterContainer = document.getElementById('liveness-meters-container');
-    if (meterContainer) renderLivenessMeters(meterContainer, result.details);
+  async runLivenessCheck() {
+    const input = document.getElementById('liveness-file-input');
+    const button = document.getElementById('liveness-run-btn');
+    const errorBox = document.getElementById('liveness-error-box');
+    const resultEl = document.getElementById('liveness-result');
+    const file = input?.files?.[0];
 
-    const outcomeBox = document.getElementById('liveness-decision-box');
-    if (outcomeBox) {
-      outcomeBox.className = `explain-box ${result.isSpoof ? 'danger' : 'success'}`;
-      outcomeBox.innerHTML = `
-        <div style="font-weight:700; font-size:14px; color:${result.isSpoof ? 'var(--accent-crimson)' : 'var(--accent-emerald)'};">
-          ${result.isSpoof ? 'PRESENTATION ATTACK DETECTED (SPOOF REJECTED)' : 'GENUINE LIVE FACE (VERIFIED)'}
-        </div>
-        <div style="margin-top:6px; color:#CBD5E1;">
-          <strong>Votes Against:</strong> ${result.votesAgainst} of ${result.votesRequired} required to flag.
-        </div>
-        <ul style="margin-top:6px; padding-left:18px; color:#94A3B8;">
-          ${result.reasons.map(r => `<li>${r}</li>`).join('')}
-        </ul>
-      `;
+    errorBox.hidden = true;
+    if (!file) {
+      errorBox.textContent = 'Choose an image file first.';
+      errorBox.hidden = false;
+      return;
+    }
+
+    button.disabled = true;
+    try {
+      const result = await api.checkLiveness(file, { quiet: true });
+      this.renderLivenessResult(result);
+      resultEl.hidden = false;
+    } catch (e) {
+      resultEl.hidden = true;
+      errorBox.textContent = `Liveness check rejected - ${describeApiError(e)}`;
+      errorBox.hidden = false;
+    } finally {
+      button.disabled = false;
     }
   }
 
-  setLivenessScenario(scenarioId) {
-    const scenario = SPOOF_TEST_SCENARIOS.find(s => s.id === scenarioId);
-    if (scenario) {
-      this.activeLivenessScenario = scenario;
-      this.renderLivenessView();
+  renderLivenessResult(r) {
+    const tone = r.status === 'completed' ? 'success' : 'danger';
+    const color = tone === 'success' ? 'var(--accent-emerald)' : 'var(--accent-crimson)';
+
+    document.getElementById('liveness-model-tag').textContent = `${r.model} v${r.model_version}`;
+
+    const decisionBox = document.getElementById('liveness-decision-box');
+    decisionBox.className = `explain-box ${tone}`;
+    decisionBox.innerHTML = `
+      <div style="font-weight:700; font-size:14px; color:${color};">${escapeHtml(r.outcome)}</div>
+      <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+        <span class="badge ${tone === 'success' ? 'badge-success' : 'badge-danger'}">status: ${escapeHtml(r.status)}</span>
+        <span class="badge badge-neutral">result: ${escapeHtml(r.result)}</span>
+        <span class="badge badge-neutral">severity: ${escapeHtml(r.severity)}</span>
+        <span class="badge badge-neutral">confidence: ${r.confidence == null ? 'n/a' : escapeHtml(r.confidence)}</span>
+        <span class="badge badge-neutral">score ${escapeHtml(r.score)} / threshold ${escapeHtml(r.threshold)}</span>
+      </div>
+      <div style="margin-top:8px; color:#CBD5E1; font-size:12px;"><strong>Recommended action:</strong> ${escapeHtml(r.recommended_action)}</div>
+    `;
+
+    // rules_fired[i] is explained by reasons[i]; with no rule fired, reasons holds the pass summary.
+    const rulesBox = document.getElementById('liveness-rules-box');
+    const rules = r.rules_fired || [];
+    const reasons = r.reasons || [];
+    if (rules.length === 0) {
+      rulesBox.innerHTML = `
+        <div style="font-size:12px; color:#94A3B8;">No rule fired.</div>
+        ${reasons.map(text => `<div style="font-size:12px; color:#CBD5E1; margin-top:4px;">${escapeHtml(text)}</div>`).join('')}`;
+    } else {
+      rulesBox.innerHTML = `
+        <div class="table-container"><table class="data-table"><tbody>
+          ${rules.map((rule, i) => `
+            <tr>
+              <td style="white-space:nowrap;"><span class="badge badge-danger">${escapeHtml(rule)}</span></td>
+              <td style="font-size:12px; color:#CBD5E1;">${escapeHtml(reasons[i] ?? '')}</td>
+            </tr>`).join('')}
+        </tbody></table></div>`;
     }
+
+    const metrics = r.metrics || {};
+    document.getElementById('liveness-cues-body').innerHTML = Object.keys(metrics).map(key => `
+      <tr>
+        <td style="font-size:12px;">${escapeHtml(LIVENESS_CUE_LABELS[key] || key)}</td>
+        <td style="font-family:var(--font-mono); font-size:12px; text-align:right;">${escapeHtml(metrics[key])}</td>
+      </tr>`).join('');
+
+    const evidence = [
+      ['decision_id', r.decision_id],
+      ['config_hash', r.config_hash],
+      ['model', `${r.model} v${r.model_version}`],
+      ['engine_version', r.engine_version],
+      ['input_ref', r.input_ref],
+      ['clean_ref', r.clean_ref],
+      ['image', `${String(r.detected_type).toUpperCase()} ${r.width}×${r.height}`],
+      ['latency_ms', r.latency_ms],
+      ['created_at', r.created_at]
+    ];
+    document.getElementById('liveness-evidence-body').innerHTML = evidence.map(([k, v]) => `
+      <tr>
+        <td style="font-family:var(--font-mono); font-size:11px; color:#94A3B8; white-space:nowrap;">${k}</td>
+        <td style="font-family:var(--font-mono); font-size:11px; word-break:break-all;">${escapeHtml(v)}</td>
+      </tr>`).join('');
   }
 
   // --- View 7: Privacy-Preserving Deletion (FR-6) ---
@@ -726,6 +907,8 @@ class AppController {
 
   // Modal actions
   openRegisterModal() {
+    const err = document.getElementById('reg-error');
+    if (err) err.hidden = true;
     document.getElementById('modal-register-subject')?.classList.add('active');
   }
 
@@ -734,9 +917,12 @@ class AppController {
     const date = document.getElementById('reg-consent-date').value;
     const purpose = document.getElementById('reg-purpose').value;
     const group = document.getElementById('reg-group').value;
+    const errBox = document.getElementById('reg-error');
+    errBox.hidden = true;
 
     if (!code || !date) {
-      alert("Please enter subject identifier and consent date.");
+      errBox.textContent = 'Enter a subject identifier and a consent date.';
+      errBox.hidden = false;
       return;
     }
 
@@ -747,22 +933,31 @@ class AppController {
         consent_date: date,
         purpose,
         group
-      });
-    } catch {
-      return; // error toast already shown; keep the dialog open
+      }, { quiet: true });
+    } catch (e) {
+      errBox.textContent = describeApiError(e); // keep the dialog open
+      errBox.hidden = false;
+      return;
     }
 
     document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('active'));
+    document.getElementById('reg-subject-code').value = '';
+    this.showToast(`Subject ${code} registered.`, 'success');
     this.renderDatasetView();
   }
 
   async triggerWithdrawConsent(subjectId) {
-    if (!confirm("Confirm Privacy-Preserving Deletion (FR-6)?\nBiometric embeddings and images will be irreversibly zeroized, and a tombstone record will be appended to the tamper-evident audit log.")) {
-      return;
-    }
     if (!subjectId) return;
+    const subject = api.localSubjects.find(s => s.id === subjectId);
+    const reason = prompt(
+      `Withdraw consent for ${subject?.subject_code ?? 'this subject'}?\n` +
+      'Further image uploads and embedding for this subject will be refused.\n\n' +
+      'Reason (optional, max 200 characters, no personal data):',
+      ''
+    );
+    if (reason === null) return; // cancelled
     try {
-      await api.withdrawConsent(subjectId);
+      await api.withdrawConsent(subjectId, reason.trim().slice(0, 200) || null);
       this.showToast('Consent withdrawn.', 'success');
     } catch {
       return; // error toast already shown
@@ -771,42 +966,57 @@ class AppController {
     this.renderDeletionView();
   }
 
+  // FR-1: upload to POST /dataset/subjects/{id}/images; the server does all validation.
   async handleFileSelect(event) {
     const file = event.target.files?.[0];
     if (!file) return;
 
     const resultBox = document.getElementById('upload-validation-result');
     if (!resultBox) return;
+    const subjectId = document.getElementById('upload-subject-select')?.value;
+    resultBox.hidden = false;
 
-    resultBox.style.display = 'block';
-    resultBox.innerHTML = `<div style="font-size:12px; color:#94A3B8;">Analyzing magic bytes and header dimensions...</div>`;
+    if (!subjectId) {
+      resultBox.className = 'explain-box danger';
+      resultBox.textContent = 'Register a subject first, then choose it above.';
+      return;
+    }
+    const subject = api.localSubjects.find(s => s.id === subjectId);
 
-    const validation = await preValidateImageFile(file);
-    if (validation.isValid) {
+    resultBox.className = 'explain-box';
+    resultBox.textContent = `Uploading ${file.name} (${(file.size / 1024).toFixed(1)} KB)…`;
+
+    try {
+      const img = await api.uploadSubjectImage(subjectId, file, { quiet: true });
       resultBox.className = 'explain-box success';
       resultBox.innerHTML = `
         <div style="font-weight:700; font-size:13px; color:var(--accent-emerald); margin-bottom:4px;">
-          ✓ Image Validation Passed (Server Specification Met)
+          ✓ Image accepted and stored encrypted for ${escapeHtml(subject?.subject_code ?? subjectId)}
         </div>
         <div style="color:#CBD5E1; font-size:12px; margin-bottom:6px;">
-          Format: <strong>${validation.detectedType.toUpperCase()}</strong> • Dimensions: <strong>${validation.width}x${validation.height} px</strong> • Size: <strong>${(validation.sizeBytes / 1024).toFixed(1)} KB</strong>
+          Format: <strong>${escapeHtml(String(img.detected_type).toUpperCase())}</strong> •
+          Dimensions: <strong>${escapeHtml(img.width)}×${escapeHtml(img.height)} px</strong> •
+          Embedding: <strong>extracted at upload</strong>
+          (<a href="#" onclick="event.preventDefault(); window.app.openEmbeddingsFor('${escapeHtml(subjectId)}')">view in Biometric Vectors</a>)
         </div>
         <div style="font-family:var(--font-mono); font-size:11px; color:#64748B; word-break:break-all;">
-          Input SHA-256 Hash: ${validation.inputHash}<br>
-          Status: Ready for EXIF stripping and AES-Fernet encryption at rest.
-        </div>
-      `;
-    } else {
+          image_id: ${escapeHtml(img.id)}<br>
+          input_hash: ${escapeHtml(img.input_hash)}<br>
+          clean_hash: ${escapeHtml(img.clean_hash)}
+        </div>`;
+    } catch (e) {
       resultBox.className = 'explain-box danger';
       resultBox.innerHTML = `
         <div style="font-weight:700; font-size:13px; color:var(--accent-crimson); margin-bottom:4px;">
-          ✗ Image Validation Failed (Input Rejected by Security Policy)
+          ✗ Upload rejected by the server
         </div>
-        <ul style="padding-left:18px; color:#FCA5A5; font-size:12px;">
-          ${validation.issues.map(i => `<li><strong>${i.code}:</strong> ${i.message}</li>`).join('')}
-        </ul>
-      `;
+        <div style="color:#FCA5A5; font-size:12px; font-family:var(--font-mono);">${escapeHtml(describeApiError(e))}</div>`;
     }
+  }
+
+  openEmbeddingsFor(subjectId) {
+    this.embedSubjectId = subjectId;
+    this.switchView('embeddings');
   }
 }
 

@@ -93,14 +93,14 @@ export const EVALUATION_TESTS = [
       const glareScenario = SPOOF_TEST_SCENARIOS.find(s => s.id === "screen-replay");
       const glareResult = evaluateLivenessCues(glareScenario.cues);
       
-      const passed = darkResult.rulesFired.includes("LIV-UNDEREXPOSED") &&
-                     glareResult.rulesFired.includes("LIV-GLARE-EXCESSIVE");
+      const passed = darkResult.rulesFired.includes("LIV-TOO-DARK") &&
+                     glareResult.rulesFired.includes("LIV-GLARE-DETECTED");
       
       return {
         id: "T3",
         name: "Lighting Variation Resilience",
         input: { darkLuminance: darkScenario.cues.brightness, glareRatio: glareScenario.cues.glare },
-        expected: "Underexposed frames flag LIV-UNDEREXPOSED; harsh specular reflection flags LIV-GLARE-EXCESSIVE",
+        expected: "Underexposed frames flag LIV-TOO-DARK; harsh specular reflection flags LIV-GLARE-DETECTED",
         actual: `Low-light flagged with ${darkResult.rulesFired.join(', ')}; Glare flagged with ${glareResult.rulesFired.join(', ')}`,
         evidence: {
           darkReasons: darkResult.reasons,
@@ -119,13 +119,13 @@ export const EVALUATION_TESTS = [
     run: async () => {
       const printScenario = SPOOF_TEST_SCENARIOS.find(s => s.id === "print-attack");
       const result = evaluateLivenessCues(printScenario.cues);
-      const passed = result.isSpoof && result.rulesFired.includes("LIV-BLUR-LOW") && result.rulesFired.includes("LIV-HF-EXCESSIVE");
+      const passed = result.isSpoof && result.rulesFired.includes("LIV-BLURRY") && result.rulesFired.includes("LIV-SCREEN-MOIRE");
       
       return {
         id: "T4",
         name: "Printed-Image Spoof Simulation",
         input: { attackType: "Printed Photo 2D Presentation", cues: printScenario.cues },
-        expected: "Presentation attack detected with LIV-BLUR-LOW and LIV-HF-EXCESSIVE",
+        expected: "Presentation attack detected with LIV-BLURRY and LIV-SCREEN-MOIRE",
         actual: `Result: ${result.outcome} (${result.status}); Fired rules: ${result.rulesFired.join(', ')}`,
         evidence: {
           status: result.status,

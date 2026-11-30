@@ -327,19 +327,27 @@
               <span class="card-tag">Strict Server Validation</span>
             </div>
             <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 12px;">
-              Uploaded images undergo 6-stage sanitization: Size check (max 5 MB) → Magic byte verification → Header dimension check → Full pixel decode → EXIF metadata stripping → AES-Fernet encryption at rest.
+              The server validates size, magic bytes, dimensions and full pixel decode, strips EXIF, extracts the face embedding, and encrypts both at rest. Rejections show the server's error code.
             </p>
-            <div class="dropzone" id="image-upload-dropzone" data-perm="subject.write" onclick="document.getElementById('hidden-file-input').click()">
-              <input type="file" id="hidden-file-input" style="display: none;" accept="image/png, image/jpeg">
-              <div class="dropzone-icon" data-icon="camera"></div>
-              <div style="font-weight: 600; font-size: 13px; color: var(--text-primary); margin-bottom: 4px;">
-                Click or Drop Face Image to Validate & Encrypt
+            <div data-perm="subject.write">
+              <div class="form-group" style="max-width: 400px;">
+                <label class="form-label" for="upload-subject-select">Subject to upload for</label>
+                <select class="form-select" id="upload-subject-select"></select>
               </div>
-              <div style="font-size: 11px; color: var(--text-tertiary);">
-                PNG or JPEG only • Max 5.0 MB • Minimum 100x100px • Strips EXIF / GPS payloads
+              <div class="dropzone" id="image-upload-dropzone" role="button" tabindex="0"
+                   aria-label="Choose a face image to upload"
+                   onclick="document.getElementById('hidden-file-input').click()">
+                <input type="file" id="hidden-file-input" style="display: none;" accept="image/png, image/jpeg">
+                <div class="dropzone-icon" data-icon="camera"></div>
+                <div style="font-weight: 600; font-size: 13px; color: var(--text-primary); margin-bottom: 4px;">
+                  Click or Drop Face Image to Upload
+                </div>
+                <div style="font-size: 11px; color: var(--text-tertiary);">
+                  PNG or JPEG only • exactly one face • limits enforced by the server policy
+                </div>
               </div>
             </div>
-            <div id="upload-validation-result" style="margin-top: 14px; display: none;"></div>
+            <div id="upload-validation-result" class="explain-box" role="status" style="margin-top: 14px;" hidden></div>
           </div>
         </section>
 
@@ -349,58 +357,41 @@
             <div>
               <h1 class="section-title"><span data-icon="fingerprint"></span> Biometric Embeddings Lab (FR-2)</h1>
               <p class="section-subtitle">
-                128-dimensional biometric vector feature extraction, vector heatmaps, and explainable similarity matching.
+                Face embeddings extracted and encrypted by the server for each stored subject image. Vectors never leave the server.
               </p>
-            </div>
-          </div>
-
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-header">
-                <div class="card-title">Probe Sample Vector (128-d)</div>
-                <span class="card-tag">Model: facenet:1.0.0</span>
-              </div>
-              <div class="chart-box" style="margin-bottom: 12px;">
-                <canvas id="probe-heatmap-canvas" height="110"></canvas>
-              </div>
-              <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-                Vector Dimension: <strong>128</strong> • L2-Normalized • Ciphertext Fernet Encrypted
-              </div>
-            </div>
-
-            <div class="card">
-              <div class="card-header">
-                <div class="card-title">Enrolled Gallery Vector (128-d)</div>
-                <span class="card-tag">Gallery Match Target</span>
-              </div>
-              <div class="chart-box" style="margin-bottom: 12px;">
-                <canvas id="gallery-heatmap-canvas" height="110"></canvas>
-              </div>
-              <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-                Subject ID: <strong>SUB-ALICE-VANCE</strong> • Enrolled: 2026-11-01
-              </div>
             </div>
           </div>
 
           <div class="card">
             <div class="card-header">
-              <div class="card-title"><span data-icon="crosshair"></span> Biometric Comparison & Explainable Decision</div>
-              <span class="card-tag">FR-2 / FR-3</span>
+              <div class="card-title">Stored Images &amp; Face Embeddings</div>
+              <span class="card-tag">Encrypted at rest</span>
             </div>
-            <div class="grid-2" style="margin-bottom: 14px;">
-              <div class="stat-card">
-                <div class="stat-label">Cosine Similarity Score (S)</div>
-                <div class="stat-value" id="embed-cosine-score" style="color: var(--accent-amber);">0.9842</div>
-                <div class="stat-meta">Allowed range: [-1.0, 1.0] (1.0 = identical)</div>
-              </div>
-              <div class="stat-card">
-                <div class="stat-label">Euclidean Distance (D)</div>
-                <div class="stat-value" id="embed-euclid-dist" style="color: var(--accent-cyan);">0.1779</div>
-                <div class="stat-meta">L2 vector separation metric</div>
-              </div>
+            <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 12px;">
+              Every accepted upload has an embedding: the server extracts it during upload and rejects images without exactly one usable face.
+              The upload response does not name the model, so model details appear after you run <strong>Extract embedding</strong>
+              (<code>POST …/images/{image_id}/embed</code>), which re-extracts and replaces the stored vector.
+            </p>
+            <div class="form-group" style="max-width: 400px;">
+              <label class="form-label" for="embed-subject-select">Subject</label>
+              <select class="form-select" id="embed-subject-select"></select>
             </div>
-
-            <div id="embed-decision-box" class="explain-box success"></div>
+            <div id="embed-status-box" class="explain-box" role="status" style="margin-bottom: 12px;" hidden></div>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Image</th>
+                    <th>Type / Size</th>
+                    <th>Clean hash</th>
+                    <th>Embedding status</th>
+                    <th>Model</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="embed-images-body"></tbody>
+              </table>
+            </div>
           </div>
         </section>
 
@@ -520,45 +511,58 @@
 
           <div class="card">
             <div class="card-header">
-              <div class="card-title">Select Adversarial / Normal Test Scenario</div>
-              <span class="card-tag">Pre-configured Fixtures</span>
+              <div class="card-title">Run a Liveness Check</div>
+              <span class="card-tag">POST /liveness/check</span>
             </div>
-            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-              <button class="btn btn-secondary btn-sm" onclick="window.app.setLivenessScenario('live-control')">
-                Genuine Live Face (Normal)
+            <div data-perm="liveness.check">
+              <div class="form-group" style="max-width: 400px;">
+                <label class="form-label" for="liveness-file-input">Face image (PNG or JPEG)</label>
+                <input type="file" id="liveness-file-input" class="form-input" accept="image/png, image/jpeg">
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="liveness-run-btn">
+                <span data-icon="play"></span> Run liveness check
               </button>
-              <button class="btn btn-danger btn-sm" onclick="window.app.setLivenessScenario('print-attack')">
-                Printed Photo Attack (Paper 2D)
-              </button>
-              <button class="btn btn-danger btn-sm" onclick="window.app.setLivenessScenario('screen-replay')">
-                Screen Replay Attack (iPad OLED)
-              </button>
-              <button class="btn btn-secondary btn-sm" onclick="window.app.setLivenessScenario('underexposed-lighting')">
-                Low Light / Underexposed Edge Case
-              </button>
+            </div>
+            <div class="form-hint" id="liveness-readonly-hint" style="margin-top: 8px;" hidden>
+              Liveness checks can be run by admin and analyst accounts only.
             </div>
           </div>
 
-          <div class="grid-2">
+          <div id="liveness-error-box" class="explain-box danger" role="alert" hidden></div>
+
+          <div class="grid-2" id="liveness-result" hidden>
             <div class="card">
               <div class="card-header">
-                <div class="card-title">Multi-Cue Forensic Analysis Meters</div>
-                <span class="card-tag">Voting Policy</span>
+                <div class="card-title">Decision</div>
+                <span class="card-tag" id="liveness-model-tag"></span>
               </div>
-              <div id="liveness-meters-container"></div>
+              <div id="liveness-decision-box" class="explain-box"></div>
+              <div class="card-title" style="margin: 14px 0 8px; font-size: 13px;">Rules fired</div>
+              <div id="liveness-rules-box"></div>
             </div>
 
             <div class="card">
               <div class="card-header">
-                <div class="card-title">Explainable Security Decision</div>
-                <span class="card-tag">Never Just "Unsafe"</span>
+                <div class="card-title">Measured Cues</div>
+                <span class="card-tag">metrics</span>
               </div>
-              <div id="liveness-decision-box" class="explain-box success"></div>
-              <div style="margin-top: 14px; font-size: 11px; color: var(--text-tertiary); line-height: 1.6;">
-                <strong>Security Engine Policy:</strong> 2 or more cue violations required to declare presentation attack (<code>liveness.votes_required = 2</code>).
-                Specific rules fired (e.g. <code>LIV-BLUR-LOW</code>, <code>LIV-HF-EXCESSIVE</code>) are permanently recorded in the append-only audit trail.
+              <div class="table-container">
+                <table class="data-table">
+                  <tbody id="liveness-cues-body"></tbody>
+                </table>
+              </div>
+              <div class="card-title" style="margin: 14px 0 8px; font-size: 13px;">Evidence</div>
+              <div class="table-container">
+                <table class="data-table">
+                  <tbody id="liveness-evidence-body"></tbody>
+                </table>
               </div>
             </div>
+          </div>
+
+          <div style="margin-top: 14px; font-size: 11px; color: var(--text-tertiary); line-height: 1.6;">
+            Server rules: <code>LIV-BLURRY</code>, <code>LIV-SCREEN-MOIRE</code>, <code>LIV-GLARE-DETECTED</code>,
+            <code>LIV-TOO-DARK</code>, <code>LIV-TOO-BRIGHT</code>. Thresholds and the number of votes needed come from the active server policy.
           </div>
         </section>
 
@@ -712,17 +716,17 @@
         <button class="btn btn-secondary btn-sm modal-close-btn">✕</button>
       </div>
       <div class="form-group">
-        <label class="form-label">Subject Identifier / Code</label>
+        <label class="form-label" for="reg-subject-code">Subject Identifier / Code</label>
         <input type="text" id="reg-subject-code" class="form-input" placeholder="e.g. SUB-TAYLOR-SWIFT" required>
         <div class="form-hint">Must match regex: <code>^[A-Za-z0-9_-]{3,64}$</code></div>
       </div>
       <div class="form-group">
-        <label class="form-label">Consent Date (ISO-8601)</label>
+        <label class="form-label" for="reg-consent-date">Consent Date (ISO-8601)</label>
         <input type="date" id="reg-consent-date" class="form-input" value="2026-11-16" required>
         <div class="form-hint">Must be past or present date</div>
       </div>
       <div class="form-group">
-        <label class="form-label">Permitted Purpose</label>
+        <label class="form-label" for="reg-purpose">Permitted Purpose</label>
         <select id="reg-purpose" class="form-select">
           <option value="evaluation">Model Evaluation</option>
           <option value="threshold_tuning">Threshold Tuning</option>
@@ -730,9 +734,10 @@
         </select>
       </div>
       <div class="form-group">
-        <label class="form-label">Demographic Subgroup Label</label>
+        <label class="form-label" for="reg-group">Demographic Subgroup Label</label>
         <input type="text" id="reg-group" class="form-input" placeholder="e.g. female_18-29_type2" value="female_18-29_type2">
       </div>
+      <div id="reg-error" class="explain-box danger" role="alert" hidden></div>
       <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
         <button class="btn btn-secondary btn-sm modal-close-btn">Cancel</button>
         <button class="btn btn-primary btn-sm" onclick="window.app.submitRegisterSubject()">

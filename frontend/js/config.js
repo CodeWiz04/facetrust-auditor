@@ -69,6 +69,7 @@ export const APP_CONFIG = {
     "subject.read": ["admin", "analyst", "auditor"],
     "subject.write": ["admin", "analyst"],      // create subject, upload image, withdraw consent
     "evaluation.run": ["admin", "analyst"],
+    "liveness.check": ["admin", "analyst"],
     "subject.delete": ["admin"],                // FR-6 deletion
     "policy.write": ["admin"],
     "users.manage": ["admin"],

@@ -16,12 +16,27 @@ const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const CREDENTIAL_PATHS = new Set(['/auth/login', '/auth/register']);
 
 export class ApiError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, details = []) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    // VALIDATION-FAILED only: [{ field, type }] - field names, never user input.
+    this.details = details;
   }
+}
+
+/** One-line, user-facing description of an API error (no stack traces, no raw bodies). */
+export function describeApiError(error) {
+  if (!(error instanceof ApiError)) return 'Unexpected error in the page.';
+  if (error.code === 'NETWORK-UNREACHABLE') return 'Backend unreachable. Check that the API is running.';
+  if (error.status === 403) return 'Not permitted.';
+  if (error.status === 429) return 'Too many requests, wait a minute and try again.';
+  let text = `${error.code}: ${error.message}`;
+  if (error.details?.length) {
+    text += ` (${error.details.map(d => `${d.field}: ${d.type}`).join('; ')})`;
+  }
+  return text;
 }
 
 function readCookie(name) {
@@ -142,7 +157,12 @@ class ApiClient {
 
     const code = (data && typeof data.error_code === 'string') ? data.error_code : `HTTP-${resp.status}`;
     const message = (data && typeof data.message === 'string') ? data.message : 'The request failed.';
-    const error = new ApiError(resp.status, code, message);
+    const details = Array.isArray(data?.details)
+      ? data.details
+          .filter(d => d && typeof d.field === 'string')
+          .map(d => ({ field: d.field, type: String(d.type ?? 'invalid') }))
+      : [];
+    const error = new ApiError(resp.status, code, message, details);
 
     if (resp.status === 401 && !CREDENTIAL_PATHS.has(path)) {
       this.clearSession();
@@ -153,7 +173,7 @@ class ApiClient {
       } else if (resp.status === 429) {
         this.emit('toast', { kind: 'error', text: 'Too many requests, wait a minute and try again.' });
       } else {
-        this.emit('toast', { kind: 'error', text: `${code}: ${message}` });
+        this.emit('toast', { kind: 'error', text: describeApiError(error) });
       }
     }
     throw error;
@@ -211,18 +231,52 @@ class ApiClient {
     return this.localSubjects;
   }
 
-  async createSubject(payload) {
-    const created = await this.request('POST', '/dataset/subjects', { json: payload });
+  async createSubject(payload, opts = {}) {
+    const created = await this.request('POST', '/dataset/subjects', { json: payload, ...opts });
     await this.refreshSubjects();
     return created;
   }
 
-  async withdrawConsent(subjectId, reason = "Subject withdrew consent") {
+  async withdrawConsent(subjectId, reason = null) {
     const updated = await this.request('POST', `/dataset/subjects/${encodeURIComponent(subjectId)}/withdraw-consent`, {
       json: { reason }
     });
     await this.refreshSubjects();
     return updated;
+  }
+
+  /** POST /dataset/subjects/{id}/images (multipart field "file") -> ImageUploadResponse */
+  async uploadSubjectImage(subjectId, file, opts = {}) {
+    const formData = new FormData();
+    formData.append('file', file, file.name);
+    const image = await this.request('POST', `/dataset/subjects/${encodeURIComponent(subjectId)}/images`, {
+      formData, ...opts
+    });
+    this.refreshSubjects().catch(() => {}); // image_count changed
+    return image;
+  }
+
+  /** GET /dataset/subjects/{id}/images -> ImageListResponse.items */
+  async listSubjectImages(subjectId, opts = {}) {
+    const data = await this.request('GET', `/dataset/subjects/${encodeURIComponent(subjectId)}/images`, opts);
+    return data?.items || [];
+  }
+
+  /** POST /dataset/subjects/{id}/images/{image_id}/embed -> EmbeddingMetadataResponse */
+  async embedSubjectImage(subjectId, imageId, opts = {}) {
+    return this.request(
+      'POST',
+      `/dataset/subjects/${encodeURIComponent(subjectId)}/images/${encodeURIComponent(imageId)}/embed`,
+      opts
+    );
+  }
+
+  // --- Liveness (FR-5) ---
+  /** POST /liveness/check (multipart field "file") -> LivenessCheckResponse */
+  async checkLiveness(file, opts = {}) {
+    const formData = new FormData();
+    formData.append('file', file, file.name);
+    return this.request('POST', '/liveness/check', { formData, ...opts });
   }
 
   // --- Append-Only Audit Logging with Cryptographic Hash Chain ---
