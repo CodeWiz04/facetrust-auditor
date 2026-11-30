@@ -1,19 +1,31 @@
 {
-  "generated_at": "2026-11-29T08:23:41.216166+00:00",
+  "generated_at": "2026-11-30T12:52:04.719546+00:00",
   "repository": "CodeWiz04/facetrust-auditor",
   "specification": "Proposal 20 - FaceTrust Auditor",
   "owner": "Abdul Hadi",
   "scope": [
-    "FR-4 subgroup metrics (T5)",
-    "FR-5 basic liveness cues (T3, T4)"
+    "FR-3 threshold tuning (T1, T2) - synthetic embeddings",
+    "FR-4 subgroup metrics (T5) - synthetic embeddings",
+    "FR-5 basic liveness cues (T3, T4) - synthetic fixtures",
+    "FR-1/FR-6 consent withdrawal and privacy deletion (T6)",
+    "NFR security/reliability over HTTP incl. restart (T-final)",
+    "optional real-data T1/T5 (dlib-resnet-128d; SKIPPED without a consented dataset)"
   ],
-  "database_url": "sqlite:///C:/Users/Hadi/AppData/Local/Temp/facetrust_evaluation_suite.sqlite3",
+  "database_url": "sqlite:////tmp/facetrust_evaluation_suite.sqlite3",
   "summary": {
-    "total_cases": 6,
-    "passed": 6,
+    "total_cases": 13,
+    "passed": 11,
     "failed": 0,
+    "skipped": 2,
     "audit_chain_ok": true,
-    "audit_entries": 13
+    "audit_entries": 30,
+    "decision_latency_ms": {
+      "n": 8,
+      "min": 2.01,
+      "median": 3.015,
+      "max": 39.846,
+      "source": "engine Decision.latency_ms of decision cases"
+    }
   },
   "cases": [
     {
@@ -30,19 +42,131 @@
       "expected_result": "status=completed; no unresolved disparity rule",
       "actual_result": {
         "status": "completed",
+        "outcome": "SUBGROUP_BIAS_AUDIT_COMPLETED",
         "severity": "info",
         "rules_fired": [],
         "recommended_action": "No action required: error rates are within tolerance across groups.",
         "max_frr_gap": 0.0,
-        "max_far_gap": 0.0
+        "max_far_gap": 0.0,
+        "operating_threshold": 0.5,
+        "subgroups": [
+          {
+            "group": "group_a",
+            "sample_count": 35,
+            "subjects": 35,
+            "embeddings": 105,
+            "status": "ok",
+            "eligible": true,
+            "genuine_pairs": 105,
+            "impostor_pairs": 5355,
+            "cross_pairs": 11025,
+            "impostor_sampled": false,
+            "cross_sampled": false,
+            "far": 0.0,
+            "frr": 0.0,
+            "far_ci95": [
+              0.0,
+              0.000717
+            ],
+            "frr_ci95": [
+              0.0,
+              0.035295
+            ],
+            "false_accepts": 0,
+            "false_rejects": 0,
+            "far_cross": 0.0,
+            "far_cross_ci95": [
+              0.0,
+              0.000348
+            ],
+            "group_threshold_for_target": 0.3085,
+            "d_prime": 9.581,
+            "genuine_summary": {
+              "n": 105,
+              "min": 0.7912,
+              "p05": 0.8327,
+              "median": 0.8934,
+              "p95": 0.9261,
+              "max": 0.9371,
+              "mean": 0.8879,
+              "std": 0.029
+            },
+            "impostor_summary": {
+              "n": 5355,
+              "min": -0.4418,
+              "p05": -0.2072,
+              "median": 0.0024,
+              "p95": 0.2141,
+              "max": 0.4011,
+              "mean": 0.002,
+              "std": 0.1275
+            },
+            "warning": null
+          },
+          {
+            "group": "group_b",
+            "sample_count": 35,
+            "subjects": 35,
+            "embeddings": 105,
+            "status": "ok",
+            "eligible": true,
+            "genuine_pairs": 105,
+            "impostor_pairs": 5355,
+            "cross_pairs": 11025,
+            "impostor_sampled": false,
+            "cross_sampled": false,
+            "far": 0.0,
+            "frr": 0.0,
+            "far_ci95": [
+              0.0,
+              0.000717
+            ],
+            "frr_ci95": [
+              0.0,
+              0.035295
+            ],
+            "false_accepts": 0,
+            "false_rejects": 0,
+            "far_cross": 0.0,
+            "far_cross_ci95": [
+              0.0,
+              0.000348
+            ],
+            "group_threshold_for_target": 0.2819,
+            "d_prime": 10.2693,
+            "genuine_summary": {
+              "n": 105,
+              "min": 0.8206,
+              "p05": 0.8551,
+              "median": 0.8952,
+              "p95": 0.9249,
+              "max": 0.9387,
+              "mean": 0.8928,
+              "std": 0.0233
+            },
+            "impostor_summary": {
+              "n": 5355,
+              "min": -0.4307,
+              "p05": -0.1943,
+              "median": 0.0035,
+              "p95": 0.196,
+              "max": 0.4056,
+              "mean": 0.0015,
+              "std": 0.1205
+            },
+            "warning": null
+          }
+        ]
       },
       "evidence": {
-        "run_id": "09bbe9fc-df7a-4bc6-9fb1-c3d214c03bc8",
-        "decision_id": "7c4c8a1d-3030-42a9-b776-91307283601f",
+        "run_id": "bbfdb8f2-0d57-4f4a-bc6c-51211ea5a6fd",
+        "decision_id": "06a5882f-a851-43a6-a22c-17a0b4ace73e",
         "config_hash": "08176603b58f33f20cab66ad3dd67ee6b653a87bc862b9230f6b2c689db0bea3",
         "summary": "Audited 2 demographic subgroups at operating threshold 0.5000 (policy). Maximum FRR gap: 0.00%, Maximum FAR gap: 0.00%. Demographic performance is within tolerance across evaluated groups.",
         "engine_version": "fr4-subgroup-1.0.0"
       },
+      "latency_ms": 34.519,
+      "latency_source": "engine decision",
       "pass_fail": "PASS"
     },
     {
@@ -70,7 +194,7 @@
       },
       "evidence": {
         "run_id": null,
-        "decision_id": "f1e68b4a-58a4-4b4d-bd11-1156398653dc",
+        "decision_id": "a0acaf76-a22a-40c7-b95a-5c392a549565",
         "config_hash": "08176603b58f33f20cab66ad3dd67ee6b653a87bc862b9230f6b2c689db0bea3",
         "metrics": {
           "blur_variance": 554.24,
@@ -81,8 +205,10 @@
           "liveness_score": 1.0
         },
         "engine_version": "0.1.0",
-        "latency_ms": 2.223
+        "latency_ms": 2.944
       },
+      "latency_ms": 2.944,
+      "latency_source": "engine decision",
       "pass_fail": "PASS"
     },
     {
@@ -114,7 +240,7 @@
       },
       "evidence": {
         "run_id": null,
-        "decision_id": "f41f1d18-6a56-454a-98c8-318755db5cd7",
+        "decision_id": "1a09003b-b4d7-4459-b628-46f4f2edfe03",
         "config_hash": "712f90b46c62fed3696827e343368de75533c23e2c54fd050cb77889b4cb5ef8",
         "metrics": {
           "blur_variance": 253.35,
@@ -125,8 +251,10 @@
           "liveness_score": 0.75
         },
         "engine_version": "0.1.0",
-        "latency_ms": 2.284
+        "latency_ms": 3.086
       },
+      "latency_ms": 3.086,
+      "latency_source": "engine decision",
       "pass_fail": "PASS"
     },
     {
@@ -158,7 +286,7 @@
       },
       "evidence": {
         "run_id": null,
-        "decision_id": "4b897bf7-64b9-4ecc-8032-23db99d209f2",
+        "decision_id": "a678cb2c-3356-43b2-9e6f-a7180c36f024",
         "config_hash": "699e368cd07c405e9ed3fce63ba02d3f0fde0c7582823a8ebcf070103449c251",
         "metrics": {
           "blur_variance": 250.57,
@@ -169,8 +297,10 @@
           "liveness_score": 0.75
         },
         "engine_version": "0.1.0",
-        "latency_ms": 2.324
+        "latency_ms": 2.562
       },
+      "latency_ms": 2.562,
+      "latency_source": "engine decision",
       "pass_fail": "PASS"
     },
     {
@@ -202,7 +332,7 @@
       },
       "evidence": {
         "run_id": null,
-        "decision_id": "7a6e7a94-817c-47af-9764-68ccf320de7e",
+        "decision_id": "db4cb7b4-46dd-41e5-ad92-19e0e5fb9e98",
         "config_hash": "e1f43e26954a220ee23c73e49e45c49d689689b02d247fc71230cd19c39561bc",
         "metrics": {
           "blur_variance": 0.22,
@@ -213,8 +343,10 @@
           "liveness_score": 0.5
         },
         "engine_version": "0.1.0",
-        "latency_ms": 2.533
+        "latency_ms": 2.01
       },
+      "latency_ms": 2.01,
+      "latency_source": "engine decision",
       "pass_fail": "PASS"
     },
     {
@@ -249,7 +381,7 @@
       },
       "evidence": {
         "run_id": null,
-        "decision_id": "75a3645b-7ca2-42b7-86dc-12b002089412",
+        "decision_id": "7bf0e7f1-7215-4b24-b0fc-831f628f493b",
         "config_hash": "6694ef0c3280e5b24e80f1859ebc8603b0c6698424fdf490f90a13a4caa621c5",
         "metrics": {
           "blur_variance": 5763.72,
@@ -260,8 +392,390 @@
           "liveness_score": 0.5
         },
         "engine_version": "0.1.0",
-        "latency_ms": 2.166
+        "latency_ms": 2.109
       },
+      "latency_ms": 2.109,
+      "latency_source": "engine decision",
+      "pass_fail": "PASS"
+    },
+    {
+      "case_id": "FR3-T1-01",
+      "functional_requirement": "FR-3",
+      "test_case": "T1",
+      "scenario": "threshold tuning at default policy",
+      "input": {
+        "fixture": "synthetic consented embeddings (scripts/seed_threshold_demo.py)",
+        "description": "96 synthetic consented subjects, 480 embeddings, model synthetic-demo-128d, noise 0.45",
+        "model_name": "synthetic-demo-128d",
+        "policy_changes": "default policy"
+      },
+      "expected_result": "target_met=true; recommended FAR <= target FAR; no THR-ACTIVE-FAR-EXCEEDS-TARGET; active and recommended FAR/FRR reported with 95% CI",
+      "actual_result": {
+        "status": "completed",
+        "outcome": "THRESHOLD_EVALUATION_COMPLETED",
+        "severity": "info",
+        "rules_fired": [],
+        "target_far": 0.01,
+        "target_met": true,
+        "active": {
+          "threshold": 0.5,
+          "far": 0.0,
+          "frr": 0.0,
+          "far_ci95": [
+            0.0,
+            3.4e-05
+          ],
+          "frr_ci95": [
+            0.0,
+            0.003986
+          ],
+          "false_accepts": 0,
+          "false_rejects": 0,
+          "genuine_pairs": 960,
+          "impostor_pairs": 114000
+        },
+        "recommended": {
+          "threshold": 0.4681,
+          "far": 0.0,
+          "frr": 0.0,
+          "far_ci95": [
+            0.0,
+            3.4e-05
+          ],
+          "frr_ci95": [
+            0.0,
+            0.003986
+          ],
+          "false_accepts": 0,
+          "false_rejects": 0,
+          "genuine_pairs": 960,
+          "impostor_pairs": 114000
+        },
+        "eer": 0.0,
+        "eer_threshold": 0.7318,
+        "total_genuine_pairs": 960,
+        "total_impostor_pairs": 114000,
+        "impostor_sampled": false,
+        "d_prime": 12.8431,
+        "recommended_action": "An administrator may apply threshold 0.4681 (currently 0.5)."
+      },
+      "evidence": {
+        "run_id": "e26c595e-5df3-4034-b370-214cd15d026a",
+        "decision_id": "f3a25d65-dd4a-4bb4-875c-a98623922a22",
+        "config_hash": "6908c57ca58c4cca80f6b97553d50ac3ff944888b7fc58e0206daeaed0ca5892",
+        "policy_version": 7,
+        "engine_version": "fr3-threshold-1.0.0"
+      },
+      "latency_ms": 34.433,
+      "latency_source": "engine decision",
+      "pass_fail": "PASS"
+    },
+    {
+      "case_id": "FR3-T1-02",
+      "functional_requirement": "FR-3",
+      "test_case": "T1",
+      "scenario": "permissive policy threshold 0.05",
+      "input": {
+        "fixture": "synthetic consented embeddings (scripts/seed_threshold_demo.py)",
+        "description": "96 synthetic consented subjects, 480 embeddings, model synthetic-demo-128d, noise 0.45",
+        "model_name": "synthetic-demo-128d",
+        "policy_changes": {
+          "match_threshold": 0.05
+        }
+      },
+      "expected_result": "rules include THR-ACTIVE-FAR-EXCEEDS-TARGET; active FAR > target FAR",
+      "actual_result": {
+        "status": "flagged",
+        "outcome": "THRESHOLD_EVALUATION_COMPLETED",
+        "severity": "high",
+        "rules_fired": [
+          "THR-ACTIVE-FAR-EXCEEDS-TARGET"
+        ],
+        "target_far": 0.01,
+        "target_met": true,
+        "active": {
+          "threshold": 0.05,
+          "far": 0.281781,
+          "frr": 0.0,
+          "far_ci95": [
+            0.279177,
+            0.2844
+          ],
+          "frr_ci95": [
+            0.0,
+            0.003986
+          ],
+          "false_accepts": 32123,
+          "false_rejects": 0,
+          "genuine_pairs": 960,
+          "impostor_pairs": 114000
+        },
+        "recommended": {
+          "threshold": 0.4681,
+          "far": 0.0,
+          "frr": 0.0,
+          "far_ci95": [
+            0.0,
+            3.4e-05
+          ],
+          "frr_ci95": [
+            0.0,
+            0.003986
+          ],
+          "false_accepts": 0,
+          "false_rejects": 0,
+          "genuine_pairs": 960,
+          "impostor_pairs": 114000
+        },
+        "eer": 0.0,
+        "eer_threshold": 0.7318,
+        "total_genuine_pairs": 960,
+        "total_impostor_pairs": 114000,
+        "impostor_sampled": false,
+        "d_prime": 12.8431,
+        "recommended_action": "An administrator may apply threshold 0.4681 (currently 0.05)."
+      },
+      "evidence": {
+        "run_id": "ce8e8e39-25fc-4526-a326-dda55da59fe8",
+        "decision_id": "d7d1597c-9ec3-493b-bb2e-9178f83fb041",
+        "config_hash": "43e5a5f63cb998894c3c62228ceec381e30b3a03c5547b2283746f39484718e0",
+        "policy_version": 8,
+        "engine_version": "fr3-threshold-1.0.0"
+      },
+      "latency_ms": 39.846,
+      "latency_source": "engine decision",
+      "pass_fail": "PASS"
+    },
+    {
+      "case_id": "FR3-T2-01",
+      "functional_requirement": "FR-3",
+      "test_case": "T2",
+      "scenario": "ROC/DET curve and EER from the FR3-T1-01 run",
+      "input": {
+        "fixture": "FR3-T1-01 run",
+        "description": "roc_curve of run e26c595e-5df3-4034-b370-214cd15d026a (50 steps)"
+      },
+      "expected_result": "len(roc_curve)=50; FAR non-increasing and FRR non-decreasing with threshold; TPR=1-FRR; EER in [0,1] at a threshold inside the curve",
+      "actual_result": {
+        "status": "completed",
+        "outcome": "ROC_CHECKED",
+        "rules_fired": [],
+        "curve_points": 50,
+        "threshold_range": [
+          -0.35,
+          0.92
+        ],
+        "eer": 0.0,
+        "eer_threshold": 0.7318,
+        "checks": {
+          "curve_length_equals_steps": true,
+          "thresholds_strictly_increasing": true,
+          "far_non_increasing": true,
+          "frr_non_decreasing": true,
+          "tpr_equals_1_minus_frr": true,
+          "eer_in_unit_interval": true,
+          "eer_threshold_within_curve": true
+        }
+      },
+      "evidence": {
+        "run_id": "e26c595e-5df3-4034-b370-214cd15d026a",
+        "decision_id": "f3a25d65-dd4a-4bb4-875c-a98623922a22",
+        "config_hash": "6908c57ca58c4cca80f6b97553d50ac3ff944888b7fc58e0206daeaed0ca5892",
+        "roc_csv": "roc_t2.csv"
+      },
+      "latency_ms": 34.433,
+      "latency_source": "engine decision (shared with FR3-T1-01)",
+      "pass_fail": "PASS"
+    },
+    {
+      "case_id": "FR6-T6-01",
+      "functional_requirement": "FR-1/FR-6",
+      "test_case": "T6",
+      "scenario": "consent withdrawal, exclusion and verified privacy deletion",
+      "input": {
+        "fixture": "live_normal.png (synthetic) + 5 synthetic embeddings",
+        "description": "subject T6-WITHDRAW-001 created, withdrawn, then deleted with confirm=true"
+      },
+      "expected_result": "upload after withdrawal -> CON-WITHDRAWN; subject excluded from threshold evaluation; deletion receipt verifies; 0 images/embeddings remain",
+      "actual_result": {
+        "status": "completed",
+        "outcome": "SUBJECT_PERMANENTLY_DELETED",
+        "rules_fired": [
+          "DEL-CONFIRMED-SHRED",
+          "DEL-IMAGES-PURGED",
+          "DEL-EMBEDDINGS-PURGED",
+          "DEL-TOMBSTONE-VERIFIED"
+        ],
+        "upload_after_withdrawal_error": "CON-WITHDRAWN",
+        "threshold_subjects_before_withdrawal": 97,
+        "threshold_subjects_after_withdrawal": 96,
+        "counts_before_delete": {
+          "subjects": 1,
+          "images": 6,
+          "embeddings": 6
+        },
+        "receipt": {
+          "status": "verified_deleted",
+          "images_shredded": 6,
+          "embeddings_destroyed": 6,
+          "tombstone_hash": "a13e62fccc9bcdc83237977711d7bf7fd3445c765f97abaaa1eec6d04772809b"
+        },
+        "verify": {
+          "verified": true,
+          "audit_seq": 23
+        },
+        "remaining_after_delete": {
+          "subjects": 0,
+          "images": 0,
+          "embeddings": 0
+        },
+        "checks": {
+          "image_stored_while_consented": true,
+          "upload_after_withdrawal_rejected_CON-WITHDRAWN": true,
+          "withdrawn_subject_excluded_from_threshold_eval": true,
+          "receipt_status_verified_deleted": true,
+          "receipt_verifies": true,
+          "no_subject_images_or_embeddings_remain": true,
+          "stored_image_file_shredded": true
+        }
+      },
+      "evidence": {
+        "run_id": "60035126-5ddc-48e9-8171-09f5376c8872",
+        "decision_id": "b24c0542-0060-491a-843e-f8fb1ce189bf",
+        "config_hash": "57f694d2c02a9abe425200fb72433a445f79f13c50858cda5f6f047ebaccf906",
+        "threshold_run_before": "4d100095-9f39-46bb-a68e-3445ba0b6200",
+        "threshold_run_after": "60035126-5ddc-48e9-8171-09f5376c8872"
+      },
+      "latency_ms": 249.205,
+      "latency_source": "wall clock (whole flow)",
+      "pass_fail": "PASS"
+    },
+    {
+      "case_id": "FR3-T1-REAL",
+      "functional_requirement": "FR-3",
+      "test_case": "T1",
+      "scenario": "threshold tuning on real consented embeddings",
+      "input": {
+        "fixture": "",
+        "description": "consented dlib-resnet-128d embeddings"
+      },
+      "expected_result": "FAR/FRR with 95% CI measured on real data (no fabricated values)",
+      "actual_result": {
+        "status": "skipped",
+        "outcome": "",
+        "rules_fired": []
+      },
+      "evidence": {},
+      "latency_ms": null,
+      "latency_source": null,
+      "skip_reason": "needs consented real dataset",
+      "pass_fail": "SKIPPED"
+    },
+    {
+      "case_id": "FR4-T5-REAL",
+      "functional_requirement": "FR-4",
+      "test_case": "T5",
+      "scenario": "subgroup audit on real consented embeddings",
+      "input": {
+        "fixture": "",
+        "description": "consented dlib-resnet-128d embeddings with self-reported groups"
+      },
+      "expected_result": "per-group FAR/FRR measured on real data (no fabricated values)",
+      "actual_result": {
+        "status": "skipped",
+        "outcome": "",
+        "rules_fired": []
+      },
+      "evidence": {},
+      "latency_ms": null,
+      "latency_source": null,
+      "skip_reason": "needs consented real dataset",
+      "pass_fail": "SKIPPED"
+    },
+    {
+      "case_id": "TFINAL-01",
+      "functional_requirement": "NFR (security/reliability)",
+      "test_case": "T-final",
+      "scenario": "full app over HTTP: auth, CSRF, RBAC, validation, limits, restart",
+      "input": {
+        "fixture": "fastapi.testclient.TestClient(app.main.app)",
+        "description": "temporary file-based SQLite DB and temporary storage dir; admin + analyst accounts created in the temp DB"
+      },
+      "expected_result": "unauthenticated_401: 401; first_user_is_admin: admin; missing_csrf_403: 403 AUTH-CSRF-INVALID; analyst_policy_change_403: 403 AUTH-FORBIDDEN; access_denied_audited: >=1 ACCESS_DENIED row for analyst; malformed_body_422_no_trace: 422 VALIDATION-FAILED, no stack trace; oversized_upload_rejected: FILE-TOO-LARGE (> 5000000 bytes); policy_change_applied: changed=true; repeated_policy_change_noop: changed=false; policy_persists_after_restart: version=10 match_threshold=0.6; subject_persists_after_restart: 200 TFINAL-001; audit_chain_ok_after_restart: chain_ok=true",
+      "actual_result": {
+        "status": "completed",
+        "outcome": "ALL_CHECKS_PASSED",
+        "rules_fired": [],
+        "checks": {
+          "unauthenticated_401": {
+            "expected": "401",
+            "actual": "401 AUTH-SESSION-INVALID",
+            "ok": true
+          },
+          "first_user_is_admin": {
+            "expected": "admin",
+            "actual": "admin",
+            "ok": true
+          },
+          "missing_csrf_403": {
+            "expected": "403 AUTH-CSRF-INVALID",
+            "actual": "403 AUTH-CSRF-INVALID",
+            "ok": true
+          },
+          "analyst_policy_change_403": {
+            "expected": "403 AUTH-FORBIDDEN",
+            "actual": "403 AUTH-FORBIDDEN",
+            "ok": true
+          },
+          "access_denied_audited": {
+            "expected": ">=1 ACCESS_DENIED row for analyst",
+            "actual": 1,
+            "ok": true
+          },
+          "malformed_body_422_no_trace": {
+            "expected": "422 VALIDATION-FAILED, no stack trace",
+            "actual": "422 VALIDATION-FAILED no_trace=True",
+            "ok": true
+          },
+          "oversized_upload_rejected": {
+            "expected": "FILE-TOO-LARGE (> 5000000 bytes)",
+            "actual": "400 FILE-TOO-LARGE",
+            "ok": true
+          },
+          "policy_change_applied": {
+            "expected": "changed=true",
+            "actual": "changed=True",
+            "ok": true
+          },
+          "repeated_policy_change_noop": {
+            "expected": "changed=false",
+            "actual": "changed=False",
+            "ok": true
+          },
+          "policy_persists_after_restart": {
+            "expected": "version=10 match_threshold=0.6",
+            "actual": "version=10 match_threshold=0.6",
+            "ok": true
+          },
+          "subject_persists_after_restart": {
+            "expected": "200 TFINAL-001",
+            "actual": "200 TFINAL-001",
+            "ok": true
+          },
+          "audit_chain_ok_after_restart": {
+            "expected": "chain_ok=true",
+            "actual": "chain_ok=True entries=30",
+            "ok": true
+          }
+        }
+      },
+      "evidence": {
+        "config_hash": "b6c1228a7d617491ac5746d483dc05152d8ebc03b25560c58b86baf50e85d949",
+        "audit_entries": 30,
+        "audit_head_hash": "f48ac223a162240eebef623da1e3a0567ff6377327ed0a19a89d65b75048cf7e"
+      },
+      "latency_ms": 263.397,
+      "latency_source": "wall clock (whole flow incl. restart)",
       "pass_fail": "PASS"
     }
   ]
