@@ -16,8 +16,11 @@ from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
+from typing import TypedDict
 
 import pytest
+from fastapi import Response
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import select
@@ -35,14 +38,25 @@ ADMIN_EMAIL = "adv-admin@example.com"
 AUDITOR_EMAIL = "adv-auditor@example.com"
 
 
-def _make_png_bytes(size: tuple[int, int] = (120, 120), color=(100, 150, 200)) -> bytes:
+class AdversarialSetup(TypedDict):
+    """Shared state yielded by the ``adversarial_setup`` fixture."""
+
+    client: TestClient
+    admin: ApiHelper
+    storage_root: Path
+
+
+def _make_png_bytes(
+    size: tuple[int, int] = (120, 120), color: tuple[int, int, int] = (100, 150, 200)
+) -> bytes:
+    """Generate a valid in-memory PNG for upload tests."""
     buf = io.BytesIO()
     Image.new("RGB", size, color=color).save(buf, format="PNG")
     return buf.getvalue()
 
 
 @pytest.fixture
-def adversarial_setup(tmp_path, monkeypatch):
+def adversarial_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AdversarialSetup:
     """Full app with a real admin login, CSRF token, and isolated storage."""
     storage_root = tmp_path / "storage"
     storage_root.mkdir(parents=True, exist_ok=True)
@@ -73,7 +87,15 @@ def adversarial_setup(tmp_path, monkeypatch):
         }
 
 
-def _register_subject(s: dict, code: str, group: str = "test") -> object:
+def _admin_headers(s: AdversarialSetup) -> dict[str, str]:
+    """Return CSRF headers for the authenticated admin session."""
+    return s["admin"].csrf_headers()
+
+
+def _register_subject(
+    s: AdversarialSetup, code: str, group: str = "test"
+) -> Response:
+    """Register a subject using the shared admin session and CSRF headers."""
     return s["client"].post(
         "/api/v1/dataset/subjects",
         json={
@@ -83,7 +105,7 @@ def _register_subject(s: dict, code: str, group: str = "test") -> object:
             "purpose": "evaluation",
             "group": group,
         },
-        headers=s["admin"].csrf_headers(),
+        headers=_admin_headers(s),
     )
 
 
@@ -100,7 +122,7 @@ def test_oversized_file_upload_rejected(adversarial_setup):
     res = s["client"].post(
         "/api/v1/dataset/subjects/OVERSIZE-001/images",
         files={"file": ("big.png", io.BytesIO(huge_bytes), "image/png")},
-        headers=s["admin"].csrf_headers(),
+        headers=_admin_headers(s),
     )
     assert res.status_code in (400, 413, 422)
     assert "Traceback" not in res.text
@@ -117,7 +139,7 @@ def test_non_image_binary_rejected(adversarial_setup):
     res = s["client"].post(
         "/api/v1/dataset/subjects/FAKEPNG-001/images",
         files={"file": ("evil.png", io.BytesIO(fake_pdf), "image/png")},
-        headers=s["admin"].csrf_headers(),
+        headers=_admin_headers(s),
     )
     assert res.status_code in (400, 422)
     assert "Traceback" not in res.text
@@ -133,7 +155,7 @@ def test_tiny_image_dimension_rejected(adversarial_setup):
     res = s["client"].post(
         "/api/v1/dataset/subjects/TINY-001/images",
         files={"file": ("tiny.png", io.BytesIO(tiny_png), "image/png")},
-        headers=s["admin"].csrf_headers(),
+        headers=_admin_headers(s),
     )
     assert res.status_code in (400, 422)
 
@@ -184,7 +206,7 @@ def test_auditor_cannot_access_evaluations_threshold_and_denial_is_audited(
 ):
     """Anonymous -> 401, auditor -> 403 + ACCESS_DENIED with non-null actor_id."""
     s = adversarial_setup
-    admin_headers = s["admin"].csrf_headers()
+    admin_headers = _admin_headers(s)
 
     # 1. Anonymous request: 401, never 500.
     s["client"].cookies.clear()
@@ -255,12 +277,12 @@ def test_duplicate_subject_registration_rejected(adversarial_setup):
         "group": "test",
     }
     r1 = s["client"].post(
-        "/api/v1/dataset/subjects", json=payload, headers=s["admin"].csrf_headers()
+        "/api/v1/dataset/subjects", json=payload, headers=_admin_headers(s)
     )
     assert r1.status_code == 201, f"First registration failed: {r1.text}"
 
     r2 = s["client"].post(
-        "/api/v1/dataset/subjects", json=payload, headers=s["admin"].csrf_headers()
+        "/api/v1/dataset/subjects", json=payload, headers=_admin_headers(s)
     )
     assert r2.status_code in (400, 409)
     assert "Traceback" not in r2.text
@@ -274,7 +296,7 @@ def test_liveness_repeated_submissions_all_succeed(adversarial_setup):
         res = s["client"].post(
             "/api/v1/evaluations/liveness",
             files={"file": ("sample.png", io.BytesIO(png), "image/png")},
-            headers=s["admin"].csrf_headers(),
+            headers=_admin_headers(s),
         )
         assert res.status_code == 200, res.text
         assert "Traceback" not in res.text
@@ -289,7 +311,7 @@ def test_empty_liveness_file_rejected(adversarial_setup):
     res = s["client"].post(
         "/api/v1/evaluations/liveness",
         files={"file": ("empty.png", io.BytesIO(b""), "image/png")},
-        headers=s["admin"].csrf_headers(),
+        headers=_admin_headers(s),
     )
     assert res.status_code in (400, 422)
     assert "Traceback" not in res.text
@@ -304,7 +326,7 @@ def test_malformed_json_body_stable_error(adversarial_setup):
         content=b"{this is not valid json}",
         headers={
             "Content-Type": "application/json",
-            **s["admin"].csrf_headers(),
+            **_admin_headers(s),
         },
     )
     assert res.status_code == 422
@@ -335,7 +357,7 @@ def test_restart_recovery_evaluation_runs_persist(adversarial_setup):
     res = s["client"].post(
         "/api/v1/evaluations/liveness",
         files={"file": ("sample.png", io.BytesIO(png), "image/png")},
-        headers=s["admin"].csrf_headers(),
+        headers=_admin_headers(s),
     )
     assert res.status_code == 200, res.text
 
