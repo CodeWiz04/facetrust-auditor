@@ -9,13 +9,13 @@ See `.env.example` for every supported setting.
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The placeholder shipped in .env.example. It must never be used in production.
-INSECURE_DEFAULT_SECRET = (
+INSECURE_DEFAULT_SECRET: Final[str] = (
     "change-this-in-production-to-a-secure-random-32-byte-hex-string"
 )
 
@@ -30,7 +30,11 @@ PUBLISHED_EXAMPLE_KEYS: frozenset[str] = frozenset(
 
 
 class Settings(BaseSettings):
-    """Typed, validated application settings."""
+    """Typed, validated application settings.
+
+    Values are read from environment variables or a local ``.env`` file.
+    Secret values are never logged or exposed by the API.
+    """
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -96,14 +100,20 @@ class Settings(BaseSettings):
 
     @property
     def is_production(self) -> bool:
+        """Return ``True`` when the app must enforce production hardening."""
         return self.environment == "production"
 
     @property
     def cors_origin_list(self) -> list[str]:
+        """Parse the comma-separated CORS setting into stripped origins."""
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
 
     @property
     def insecure_defaults_in_use(self) -> list[str]:
+        """List development-only defaults that are still active.
+
+        Used for startup warnings; it does not raise or block startup.
+        """
         problems: list[str] = []
         if self.secret_key == INSECURE_DEFAULT_SECRET:
             problems.append("SECRET_KEY is the public placeholder")
@@ -116,10 +126,18 @@ class Settings(BaseSettings):
         return problems
 
     def validate_for_runtime(self) -> None:
-        """Hard-fail unsafe production configuration.
+        """Hard-fail unsafe production configuration at startup.
 
-        Development and testing can run with placeholders, but production
-        must have real secrets, secure cookies, and a non-published key.
+        Development and testing may run with placeholders so the local and CI
+        environments stay usable. Production, however, must have a real secret
+        key, a Fernet key that is not in ``PUBLISHED_EXAMPLE_KEYS``, and secure
+        cookies.
+
+        Raises:
+            RuntimeError: If any production-only safety check fails.
+
+        Returns:
+            ``None``; the call is a validation side effect only.
         """
         if not self.is_production:
             return

@@ -12,6 +12,7 @@ import json
 from datetime import date
 
 import pytest
+from fastapi import Response
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import select
@@ -28,6 +29,7 @@ AUDITOR_EMAIL = "dataset-auditor@example.com"
 
 @pytest.fixture(scope="module")
 def valid_png_bytes() -> bytes:
+    """Return a small valid PNG used by image-upload happy paths."""
     img = Image.new("RGB", (120, 120), color=(50, 100, 150))
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -46,7 +48,8 @@ def api(tmp_path, monkeypatch, client: TestClient) -> ApiHelper:
     return helper
 
 
-def _subject_payload(code: str, **overrides: object) -> dict:
+def _subject_payload(code: str, **overrides: object) -> dict[str, object]:
+    """Build a valid subject payload, allowing per-test field overrides."""
     payload = {
         "subject_code": code,
         "consent_given": True,
@@ -58,7 +61,17 @@ def _subject_payload(code: str, **overrides: object) -> dict:
     return payload
 
 
+def _create_subject(api: ApiHelper, code: str, **overrides: object) -> Response:
+    """Create a subject with the shared admin session and CSRF headers."""
+    return api.client.post(
+        "/api/v1/dataset/subjects",
+        json=_subject_payload(code, **overrides),
+        headers=api.csrf_headers(),
+    )
+
+
 def _audit_rows(event: str) -> list[AuditLog]:
+    """Return audit rows for ``event`` in sequence order."""
     with SessionLocal() as db:
         return list(
             db.scalars(
@@ -69,11 +82,7 @@ def _audit_rows(event: str) -> list[AuditLog]:
 
 # --------------------------------------------------------------------------- Happy path
 def test_api_create_and_get_subject(api: ApiHelper):
-    resp = api.client.post(
-        "/api/v1/dataset/subjects",
-        json=_subject_payload("sub_api_01"),
-        headers=api.csrf_headers(),
-    )
+    resp = _create_subject(api, "sub_api_01")
     assert resp.status_code == 201, resp.text
     data = resp.json()
     assert data["subject_code"] == "sub_api_01"
@@ -88,15 +97,10 @@ def test_api_create_and_get_subject(api: ApiHelper):
 
 
 def test_api_create_duplicate_rejected(api: ApiHelper):
-    payload = _subject_payload("sub_api_dup", group="female_30s")
-    resp1 = api.client.post(
-        "/api/v1/dataset/subjects", json=payload, headers=api.csrf_headers()
-    )
+    resp1 = _create_subject(api, "sub_api_dup", group="female_30s")
     assert resp1.status_code == 201, resp1.text
 
-    resp2 = api.client.post(
-        "/api/v1/dataset/subjects", json=payload, headers=api.csrf_headers()
-    )
+    resp2 = _create_subject(api, "sub_api_dup", group="female_30s")
     assert resp2.status_code == 400
     assert resp2.json()["error_code"] == "CON-INVALID"
 
@@ -113,10 +117,8 @@ def test_api_create_subject_validation_error(api: ApiHelper):
 
 
 def test_api_image_upload_and_listing(api: ApiHelper, valid_png_bytes: bytes):
-    subj_resp = api.client.post(
-        "/api/v1/dataset/subjects",
-        json=_subject_payload("sub_img_01", purpose="threshold_tuning", group="group_x"),
-        headers=api.csrf_headers(),
+    subj_resp = _create_subject(
+        api, "sub_img_01", purpose="threshold_tuning", group="group_x"
     )
     assert subj_resp.status_code == 201, subj_resp.text
     subject_id = subj_resp.json()["id"]
@@ -142,11 +144,7 @@ def test_api_image_upload_and_listing(api: ApiHelper, valid_png_bytes: bytes):
 
 
 def test_api_upload_corrupted_file_rejected(api: ApiHelper):
-    subj_resp = api.client.post(
-        "/api/v1/dataset/subjects",
-        json=_subject_payload("sub_bad_upload"),
-        headers=api.csrf_headers(),
-    )
+    subj_resp = _create_subject(api, "sub_bad_upload")
     assert subj_resp.status_code == 201, subj_resp.text
     subject_id = subj_resp.json()["id"]
 
@@ -162,11 +160,7 @@ def test_api_upload_corrupted_file_rejected(api: ApiHelper):
 def test_api_withdraw_consent_blocks_future_uploads(
     api: ApiHelper, valid_png_bytes: bytes
 ):
-    subj_resp = api.client.post(
-        "/api/v1/dataset/subjects",
-        json=_subject_payload("sub_revoker", purpose="bias_audit"),
-        headers=api.csrf_headers(),
-    )
+    subj_resp = _create_subject(api, "sub_revoker", purpose="bias_audit")
     assert subj_resp.status_code == 201, subj_resp.text
     subject_id = subj_resp.json()["id"]
 
@@ -263,11 +257,7 @@ def test_auditor_cannot_create_subject_and_denial_is_audited(
 
 
 def test_successful_dataset_mutation_audit_has_non_null_actor_id(api: ApiHelper):
-    resp = api.client.post(
-        "/api/v1/dataset/subjects",
-        json=_subject_payload("sub_actor_audit"),
-        headers=api.csrf_headers(),
-    )
+    resp = _create_subject(api, "sub_actor_audit")
     assert resp.status_code == 201, resp.text
 
     with SessionLocal() as db:

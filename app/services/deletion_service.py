@@ -47,9 +47,24 @@ def execute_privacy_deletion(
 ) -> DeletionReceipt:
     """Permanently shred all biometrics and purge records for a subject (FR-6).
 
-    `request_data` is mandatory. High-impact erasure must never rely on a
+    ``request_data`` is mandatory. High-impact erasure must never rely on a
     hard-coded confirmation or on an implicit default. The confirmation check
     runs before any file is touched or any row is deleted.
+
+    Args:
+        db: Active database session used for all deletes and audit writes.
+        subject_id: Subject UUID or human-readable subject code.
+        request_data: Explicit user request carrying ``confirm=True``.
+        actor_id: Authenticated actor recorded in the audit chain.
+        actor_role: Role of the authenticated actor.
+        ip: Client IP recorded in the audit chain.
+
+    Returns:
+        A verifiable :class:`DeletionReceipt` describing the erasure.
+
+    Raises:
+        AppError: If confirmation is missing or the subject cannot be found.
+        EngineError: If physical shredding cannot be verified.
     """
     timer = Timer()
 
@@ -196,7 +211,18 @@ def execute_privacy_deletion(
 
 
 def get_deletion_receipt(db: Session, tombstone_hash: str) -> DeletionReceipt:
-    """Retrieve verifiable deletion receipt from the tamper-evident audit log."""
+    """Retrieve a verifiable deletion receipt from the audit log.
+
+    Args:
+        db: Active database session.
+        tombstone_hash: Pseudonymous hash identifying the deletion event.
+
+    Returns:
+        The reconstructed :class:`DeletionReceipt`.
+
+    Raises:
+        AppError: If no matching tombstone exists.
+    """
     logs = db.scalars(
         select(AuditLog)
         .where(AuditLog.event == "SUBJECT_PERMANENTLY_DELETED")
@@ -209,7 +235,7 @@ def get_deletion_receipt(db: Session, tombstone_hash: str) -> DeletionReceipt:
         except Exception:
             continue
         if payload.get("tombstone_hash") == tombstone_hash:
-            deleted_at_val = payload.get("deleted_at")
+            deleted_at_val: str | None = payload.get("deleted_at")
             if deleted_at_val:
                 try:
                     deleted_at = datetime.fromisoformat(deleted_at_val.replace("Z", "+00:00"))
@@ -233,7 +259,19 @@ def get_deletion_receipt(db: Session, tombstone_hash: str) -> DeletionReceipt:
 
 
 def verify_deletion_tombstone(db: Session, tombstone_hash: str) -> dict[str, Any]:
-    """Verify that a deletion tombstone exists and remains untampered in the audit log."""
+    """Verify that a deletion tombstone exists in the append-only audit log.
+
+    Args:
+        db: Active database session.
+        tombstone_hash: Pseudonymous hash identifying the deletion event.
+
+    Returns:
+        A response dictionary with ``verified``, audit sequence, and a
+        human-readable statement.
+
+    Raises:
+        AppError: If no matching tombstone exists.
+    """
     logs = db.scalars(
         select(AuditLog)
         .where(AuditLog.event == "SUBJECT_PERMANENTLY_DELETED")
