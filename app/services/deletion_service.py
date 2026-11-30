@@ -47,9 +47,24 @@ def execute_privacy_deletion(
 ) -> DeletionReceipt:
     """Permanently shred all biometrics and purge records for a subject (FR-6).
 
-    `request_data` is mandatory. High-impact erasure must never rely on a
+    ``request_data`` is mandatory. High-impact erasure must never rely on a
     hard-coded confirmation or on an implicit default. The confirmation check
     runs before any file is touched or any row is deleted.
+
+    Args:
+        db: Active database session used for all deletes and audit writes.
+        subject_id: Subject UUID or human-readable subject code.
+        request_data: Explicit user request carrying ``confirm=True``.
+        actor_id: Authenticated actor recorded in the audit chain.
+        actor_role: Role of the authenticated actor.
+        ip: Client IP recorded in the audit chain.
+
+    Returns:
+        A verifiable :class:`DeletionReceipt` describing the erasure.
+
+    Raises:
+        AppError: If confirmation is missing or the subject cannot be found.
+        EngineError: If physical shredding cannot be verified.
     """
     timer = Timer()
 
@@ -128,6 +143,7 @@ def execute_privacy_deletion(
             # If already removed from disk, record as sanitized
             shredded_count += 1
 
+  
     # 3. Create non-reversible cryptographic pseudonym hash of the subject code
     subject_hash = create_subject_pseudonym(subject.subject_code)
     deleted_timestamp = utcnow()
