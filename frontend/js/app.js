@@ -6,10 +6,9 @@
 import { api, describeApiError } from './api.js';
 import { renderDetCurve, renderDisparityChart, renderThresholdCurve } from './charts.js';
 import { APP_CONFIG } from './config.js';
-import { computeConfigHash } from './engine.js';
 import { EVALUATION_TESTS } from './evaluations.js';
 import { Icons } from './icons.js';
-import { downloadCsvEvaluation, downloadJsonReport, generateSanitizedAuditPackage } from './reports.js';
+import { downloadCsvEvaluation } from './reports.js';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, ch => ({
@@ -71,8 +70,6 @@ const LIVENESS_CUE_LABELS = {
 class AppController {
   constructor() {
     this.activeView = "dashboard";
-    this.activeConfig = JSON.parse(JSON.stringify(APP_CONFIG.defaults));
-    this.currentConfigHash = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     this.evaluationResults = [];
     
     // FR-2: subject selected in the Embeddings view, and embedding metadata returned by
@@ -86,6 +83,17 @@ class AppController {
     this.thresholdResult = null;
     this.subgroupResult = null;
     this.confirmHandler = null;
+
+    // Audit (server): last /audit/verify result and the cursor stack for /audit/events paging.
+    this.auditStatus = null;
+    this.auditCursors = [0];      // after_seq values of the pages visited
+    this.auditPage = [];          // events on the current page
+    // Deletion / users paging, last receipt, pending deletion target, loaded system policy.
+    this.deletionOffset = 0;
+    this.usersOffset = 0;
+    this.lastReceipt = null;
+    this.deleteTarget = null;
+    this.systemPolicy = null;
   }
 
   async init() {
@@ -93,8 +101,6 @@ class AppController {
     this.bindEvents();
     this.bindAuthUI();
 
-    // Compute initial config hash
-    this.currentConfigHash = await computeConfigHash(this.activeConfig);
 
     // Subscribe to API store updates
     api.subscribe(() => this.updateTelemetryAndState());
@@ -292,6 +298,23 @@ class AppController {
     onSubmit('sg-history-filters', () => this.loadSubgroupHistory());
     onSubmit('dash-history-filters', () => this.loadDashboardHistory());
     onSubmit('confirm-form', () => this.submitConfirmDialog());
+    onSubmit('deletion-verify-form', () => this.verifyDeletionReceipt());
+    onSubmit('delete-form', () => this.submitDeleteDialog());
+    onSubmit('policy-form', () => this.reviewPolicyChanges());
+    onSubmit('audit-filter-form', () => this.renderAuditPage());
+    onSubmit('report-form', () => this.previewJsonReport());
+
+    document.getElementById('delete-typed-code')?.addEventListener('input', (e) => {
+      document.getElementById('delete-submit').disabled = e.target.value !== this.deleteTarget?.subject_code;
+    });
+    document.getElementById('audit-filter-event')?.addEventListener('input', () => this.renderAuditPage());
+    document.getElementById('audit-page-size')?.addEventListener('change', () => this.loadAuditEvents('first'));
+    [['audit-first', 'first'], ['audit-prev', 'prev'], ['audit-next', 'next'], ['audit-latest', 'latest']]
+      .forEach(([id, dir]) => document.getElementById(id)?.addEventListener('click', () => this.loadAuditEvents(dir)));
+    document.getElementById('deletion-prev')?.addEventListener('click', () => this.loadDeletionHistory(-1));
+    document.getElementById('deletion-next')?.addEventListener('click', () => this.loadDeletionHistory(1));
+    document.getElementById('users-prev')?.addEventListener('click', () => this.loadUsers(-1));
+    document.getElementById('users-next')?.addEventListener('click', () => this.loadUsers(1));
 
     // Modal close buttons
     document.querySelectorAll('.modal-close-btn').forEach(btn => {
@@ -372,6 +395,7 @@ class AppController {
       case "audit": this.renderAuditView(); break;
       case "reports": this.renderReportsView(); break;
       case "policy": this.renderPolicyView(); break;
+      case "users": this.renderUsersView(); break;
     }
   }
 
@@ -392,13 +416,17 @@ class AppController {
       configHashEl.title = this.policy?.config_hash ?? '';
     }
 
-    const chainStatus = api.verifyAuditChain();
+    const st = this.auditStatus;
     const chainPill = document.getElementById('audit-chain-pill');
     if (chainPill) {
-      if (chainStatus.valid) {
-        chainPill.innerHTML = `<span class="status-dot active"></span> Chain Valid (${chainStatus.checked_count} blocks)`;
+      if (!api.can('audit.read')) {
+        chainPill.innerHTML = `<span class="status-dot"></span> Audit chain: admin/auditor only`;
+      } else if (!st) {
+        chainPill.innerHTML = `<span class="status-dot warning"></span> Audit chain: not checked`;
+      } else if (st.chain_ok) {
+        chainPill.innerHTML = `<span class="status-dot active"></span> Chain OK (${escapeHtml(st.entries)} entries)`;
       } else {
-        chainPill.innerHTML = `<span class="status-dot danger"></span> Tamper Detected at Seq #${chainStatus.broken_at_seq}!`;
+        chainPill.innerHTML = `<span class="status-dot danger"></span> Chain BROKEN at seq #${escapeHtml(st.broken_at)}`;
       }
     }
 
@@ -407,7 +435,7 @@ class AppController {
     if (subBadge) subBadge.innerText = api.localSubjects.length;
 
     const auditBadge = document.getElementById('sidebar-audit-count');
-    if (auditBadge) auditBadge.innerText = api.localAuditLog.length;
+    if (auditBadge) auditBadge.innerText = st ? st.entries : '–';
   }
 
   // --- View 1: Dashboard Overview ---
@@ -415,39 +443,66 @@ class AppController {
     const subjects = api.localSubjects;
     const grantedCount = subjects.filter(s => s.consent_status === "granted").length;
     const withdrawnCount = subjects.filter(s => s.consent_status === "withdrawn").length;
-    const auditCount = api.localAuditLog.length;
-    const chainStatus = api.verifyAuditChain();
 
     const dSubjects = document.getElementById('dash-stat-subjects');
     if (dSubjects) dSubjects.innerText = grantedCount;
     const dWithdrawn = document.getElementById('dash-stat-withdrawn');
     if (dWithdrawn) dWithdrawn.innerText = withdrawnCount;
-    const dAudit = document.getElementById('dash-stat-audit');
-    if (dAudit) dAudit.innerText = auditCount;
-    const dChain = document.getElementById('dash-stat-chain');
-    if (dChain) {
-      dChain.innerText = chainStatus.valid ? "100% INTACT" : "TAMPERED";
-      dChain.style.color = chainStatus.valid ? "var(--accent-emerald)" : "var(--accent-crimson)";
-    }
-
-    // Mini recent audit ticker
-    const recentAuditBox = document.getElementById('dash-recent-audit');
-    if (recentAuditBox) {
-      const recent = [...api.localAuditLog].reverse().slice(0, 5);
-      recentAuditBox.innerHTML = recent.map(e => `
-        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--border-subtle); font-size:12px;">
-          <div>
-            <span class="badge badge-info" style="font-size:10px;">SEQ #${e.seq}</span>
-            <strong style="margin-left:6px; color:#F1F5F9;">${e.event}</strong>
-          </div>
-          <span style="font-family:var(--font-mono); font-size:11px; color:#64748B;">${new Date(e.created_at).toLocaleTimeString()}</span>
-        </div>
-      `).join('');
-    }
+    this.loadDashboardAudit();
 
     this.loadPolicy();
     this.loadLatestResults();
     this.loadDashboardHistory();
+  }
+
+  // Dashboard audit cards: GET /audit/verify, then the last 5 events (admin/auditor only).
+  async loadDashboardAudit() {
+    const dAudit = document.getElementById('dash-stat-audit');
+    const dChain = document.getElementById('dash-stat-chain');
+    const recentBox = document.getElementById('dash-recent-audit');
+    if (!api.can('audit.read')) {
+      if (dAudit) dAudit.innerText = '–';
+      if (dChain) { dChain.innerText = '–'; dChain.style.color = ''; }
+      if (recentBox) recentBox.innerHTML = `<div style="font-size:12px; color:#64748B;">The audit log is visible to admin and auditor accounts only.</div>`;
+      return;
+    }
+    const st = await this.refreshAuditStatus();
+    if (!st) {
+      if (recentBox) recentBox.innerHTML = `<div style="font-size:12px; color:#FCA5A5;">Could not load the audit log.</div>`;
+      return;
+    }
+    if (dAudit) dAudit.innerText = st.entries;
+    if (dChain) {
+      dChain.innerText = st.chain_ok ? "INTACT" : `BROKEN @ #${st.broken_at}`;
+      dChain.style.color = st.chain_ok ? "var(--accent-emerald)" : "var(--accent-crimson)";
+    }
+    if (!recentBox) return;
+    try {
+      const events = await api.getAuditEvents({ limit: 5, after_seq: Math.max(0, st.entries - 5) }, { quiet: true });
+      recentBox.innerHTML = events.length === 0
+        ? `<div style="font-size:12px; color:#64748B;">No events yet.</div>`
+        : [...events].reverse().map(e => `
+          <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--border-subtle); font-size:12px;">
+            <div>
+              <span class="badge badge-info" style="font-size:10px;">SEQ #${escapeHtml(e.seq)}</span>
+              <strong style="margin-left:6px; color:#F1F5F9;">${escapeHtml(e.event)}</strong>
+            </div>
+            <span style="font-family:var(--font-mono); font-size:11px; color:#64748B;">${escapeHtml(fmtTime(e.created_at))}</span>
+          </div>`).join('');
+    } catch (e) {
+      recentBox.innerHTML = `<div style="font-size:12px; color:#FCA5A5;">${escapeHtml(describeApiError(e))}</div>`;
+    }
+  }
+
+  async refreshAuditStatus() {
+    if (!api.can('audit.read')) return null;
+    try {
+      this.auditStatus = await api.verifyAudit({ quiet: true });
+    } catch {
+      this.auditStatus = null;
+    }
+    this.updateTelemetryAndState();
+    return this.auditStatus;
   }
 
   // --- Shared: active threshold policy (dashboard, header pill, threshold view) ---
@@ -1264,12 +1319,148 @@ class AppController {
 
   // --- View 7: Privacy-Preserving Deletion (FR-6) ---
   renderDeletionView() {
-    const select = document.getElementById('deletion-subject-select');
-    if (select) {
-      select.innerHTML = api.localSubjects
-        .filter(s => s.consent_status === 'granted')
-        .map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.subject_code)} (${escapeHtml(s.group)})</option>`)
-        .join('');
+    this.populateSubjectSelect(document.getElementById('deletion-subject-select'), { includeWithdrawn: true });
+    if (this.lastReceipt) this.showDeletionReceipt(this.lastReceipt);
+    this.loadDeletionHistory(0);
+  }
+
+  openDeleteDialog() {
+    const id = document.getElementById('deletion-subject-select')?.value;
+    const subject = api.localSubjects.find(s => s.id === id);
+    if (!subject) {
+      this.showToast('Choose a subject first.', 'error');
+      return;
+    }
+    this.deleteTarget = subject;
+    document.getElementById('delete-subject-label').textContent = `${subject.subject_code} (${subject.group}, ${subject.image_count} images, consent ${subject.consent_status})`;
+    document.getElementById('delete-expected-code').textContent = subject.subject_code;
+    document.getElementById('delete-typed-code').value = '';
+    document.getElementById('delete-reason').value = '';
+    document.getElementById('delete-error').hidden = true;
+    document.getElementById('delete-submit').disabled = true;
+    document.getElementById('modal-delete').classList.add('active');
+    document.getElementById('delete-typed-code').focus();
+  }
+
+  async submitDeleteDialog() {
+    const target = this.deleteTarget;
+    const errBox = document.getElementById('delete-error');
+    const typed = document.getElementById('delete-typed-code').value;
+    if (!target || typed !== target.subject_code) {
+      errBox.textContent = 'The typed code does not match.';
+      errBox.hidden = false;
+      return;
+    }
+    const reason = document.getElementById('delete-reason').value.trim().slice(0, 200);
+    const submit = document.getElementById('delete-submit');
+    submit.disabled = true;
+    try {
+      const receipt = await api.deleteSubject(target.id, reason || null, { quiet: true });
+      document.getElementById('modal-delete').classList.remove('active');
+      this.deleteTarget = null;
+      this.showToast('Subject permanently deleted. Receipt issued.', 'success');
+      this.showDeletionReceipt(receipt);
+      await api.refreshSubjects().catch(() => {});
+      this.populateSubjectSelect(document.getElementById('deletion-subject-select'), { includeWithdrawn: true });
+      this.loadDeletionHistory(0);
+    } catch (e) {
+      errBox.textContent = describeApiError(e);
+      errBox.hidden = false;
+      submit.disabled = false;
+    }
+  }
+
+  showDeletionReceipt(r) {
+    this.lastReceipt = r;
+    document.getElementById('deletion-receipt-card').hidden = false;
+    document.getElementById('deletion-receipt-body').innerHTML = `
+      <div class="explain-box success">
+        <div style="font-weight:700; font-size:13px;">${escapeHtml(r.status)}</div>
+        <div style="font-size:12px; color:#CBD5E1; margin-top:4px;">${escapeHtml(r.statement)}</div>
+        <dl class="decision-grid">
+          <dt>tombstone_hash</dt><dd>${escapeHtml(r.tombstone_hash)}</dd>
+          <dt>subject_hash</dt><dd>${escapeHtml(r.subject_hash)}</dd>
+          <dt>images_shredded</dt><dd>${fmtNum(r.images_shredded)}</dd>
+          <dt>embeddings_destroyed</dt><dd>${fmtNum(r.embeddings_destroyed)}</dd>
+          <dt>deleted_at</dt><dd>${escapeHtml(fmtTime(r.deleted_at))}</dd>
+          ${r.decision?.decision_id ? `<dt>decision_id</dt><dd>${escapeHtml(r.decision.decision_id)}</dd>` : ''}
+          ${r.decision?.config_hash ? `<dt>config_hash</dt><dd>${escapeHtml(r.decision.config_hash)}</dd>` : ''}
+        </dl>
+        ${r.rules_fired?.length ? `<div style="font-size:12px;"><strong>Rules fired:</strong> ${rulesBadges(r.rules_fired)}</div>` : ''}
+        ${r.reasons?.length ? `<ul class="reason-list">${r.reasons.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>` : ''}
+        <div style="margin-top:10px;">
+          <button type="button" class="btn btn-secondary btn-sm" data-hash="${escapeHtml(r.tombstone_hash)}"
+            onclick="window.app.verifyDeletionReceipt(this.dataset.hash)">Verify this receipt</button>
+        </div>
+      </div>`;
+  }
+
+  async verifyDeletionReceipt(hash) {
+    const input = document.getElementById('deletion-verify-hash');
+    if (hash) input.value = hash;
+    else if (!document.getElementById('deletion-verify-form').reportValidity()) return;
+    const tombstone = input.value.trim();
+    const box = document.getElementById('deletion-verify-result');
+    box.hidden = false;
+    box.className = 'explain-box';
+    box.textContent = 'Verifying…';
+    try {
+      const v = await api.verifyDeletion(tombstone, { quiet: true });
+      box.className = `explain-box ${v.verified ? 'success' : 'danger'}`;
+      box.innerHTML = `
+        <div style="font-weight:700; font-size:13px;">${v.verified ? '✓ Verified' : '✗ Not verified'}</div>
+        <div style="font-size:12px; color:#CBD5E1; margin-top:4px;">${escapeHtml(v.statement)}</div>
+        <dl class="decision-grid">
+          <dt>tombstone_hash</dt><dd>${escapeHtml(v.tombstone_hash)}</dd>
+          <dt>subject_hash</dt><dd>${escapeHtml(v.subject_hash ?? 'n/a')}</dd>
+          <dt>audit_seq</dt><dd>${fmtNum(v.audit_seq)}</dd>
+        </dl>
+        <button type="button" class="btn btn-secondary btn-sm" data-hash="${escapeHtml(v.tombstone_hash)}"
+          onclick="window.app.loadDeletionReceipt(this.dataset.hash)">Show receipt</button>`;
+    } catch (e) {
+      box.className = 'explain-box danger';
+      box.textContent = `Verification failed - ${describeApiError(e)}`;
+    }
+  }
+
+  async loadDeletionReceipt(hash) {
+    try {
+      this.showDeletionReceipt(await api.getDeletionReceipt(hash, { quiet: true }));
+      document.getElementById('deletion-receipt-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (e) {
+      this.showToast(describeApiError(e), 'error');
+    }
+  }
+
+  async loadDeletionHistory(direction) {
+    const tbody = document.getElementById('deletion-history-body');
+    if (!tbody) return;
+    const limit = 20;
+    if (direction === 0) this.deletionOffset = 0;
+    else this.deletionOffset = Math.max(0, this.deletionOffset + direction * limit);
+    try {
+      const data = await api.listDeletionHistory({ limit, offset: this.deletionOffset }, { quiet: true });
+      tbody.innerHTML = data.items.length === 0
+        ? `<tr><td colspan="8" style="text-align:center; color:#64748B;">No deletions recorded.</td></tr>`
+        : data.items.map(d => `
+          <tr>
+            <td style="font-size:11px;">${escapeHtml(fmtTime(d.deleted_at))}</td>
+            <td style="font-family:var(--font-mono); font-size:10px;" title="${escapeHtml(d.subject_hash)}">${escapeHtml(shortHash(d.subject_hash))}</td>
+            <td>${fmtNum(d.images_shredded)}</td>
+            <td>${fmtNum(d.embeddings_destroyed)}</td>
+            <td><span class="badge badge-success">${escapeHtml(d.status)}</span></td>
+            <td>${escapeHtml(d.actor_role ?? 'n/a')}</td>
+            <td style="font-family:var(--font-mono); font-size:10px; color:var(--accent-cyan);" title="${escapeHtml(d.tombstone_hash)}">${escapeHtml(shortHash(d.tombstone_hash))}</td>
+            <td><button type="button" class="btn btn-secondary btn-sm" data-hash="${escapeHtml(d.tombstone_hash)}"
+                  onclick="window.app.verifyDeletionReceipt(this.dataset.hash)">Verify</button></td>
+          </tr>`).join('');
+      const from = data.total === 0 ? 0 : this.deletionOffset + 1;
+      document.getElementById('deletion-page-info').textContent =
+        `${from}–${this.deletionOffset + data.items.length} of ${data.total}`;
+      document.getElementById('deletion-prev').disabled = this.deletionOffset === 0;
+      document.getElementById('deletion-next').disabled = this.deletionOffset + limit >= data.total;
+    } catch (e) {
+      tbody.innerHTML = `<tr><td colspan="8" style="color:#FCA5A5;">${escapeHtml(describeApiError(e))}</td></tr>`;
     }
   }
 
@@ -1325,139 +1516,369 @@ class AppController {
     `).join('');
   }
 
-  // --- View 9: Audit Trail & Hash Chain ---
+  // --- View 9: Audit Trail & Hash Chain (server) ---
   renderAuditView() {
+    this.verifyAuditChain();
+    this.loadAuditEvents('latest');
+    this.renderDemoChain();
+  }
+
+  async verifyAuditChain() {
+    const box = document.getElementById('audit-verify-box');
+    if (box) { box.className = 'explain-box'; box.textContent = 'Verifying the server chain…'; }
+    let st;
+    try {
+      st = await api.verifyAudit({ quiet: true });
+      this.auditStatus = st;
+    } catch (e) {
+      if (box) { box.className = 'explain-box danger'; box.textContent = `Verification failed - ${describeApiError(e)}`; }
+      return;
+    } finally {
+      this.updateTelemetryAndState();
+    }
+    if (!box) return;
+    box.className = `explain-box ${st.chain_ok ? 'success' : 'danger'}`;
+    box.innerHTML = `
+      <div style="font-weight:700; font-size:13px;">chain_ok: ${st.chain_ok ? 'true - chain intact' : 'false - chain BROKEN'}</div>
+      <dl class="decision-grid">
+        <dt>entries</dt><dd>${fmtNum(st.entries)}</dd>
+        ${st.chain_ok ? '' : `<dt>broken_at</dt><dd>${fmtNum(st.broken_at)}</dd><dt>reason</dt><dd>${escapeHtml(st.reason ?? '')}</dd>`}
+        <dt>head_hash</dt><dd>${escapeHtml(st.head_hash)}</dd>
+        <dt>checked</dt><dd>${escapeHtml(new Date().toLocaleString())}</dd>
+      </dl>`;
+  }
+
+  /**
+   * GET /audit/events pages by cursor (after_seq). 'latest' uses the entry count from
+   * /audit/verify to jump to the newest page.
+   */
+  async loadAuditEvents(direction) {
     const tbody = document.getElementById('audit-table-body');
     if (!tbody) return;
+    const limit = Number(document.getElementById('audit-page-size').value) || 50;
+    let after;
+    if (direction === 'first') {
+      this.auditCursors = [0];
+      after = 0;
+    } else if (direction === 'next') {
+      const last = this.auditPage[this.auditPage.length - 1];
+      if (!last) return;
+      after = last.seq;
+      this.auditCursors.push(after);
+    } else if (direction === 'prev') {
+      if (this.auditCursors.length > 1) this.auditCursors.pop();
+      after = this.auditCursors[this.auditCursors.length - 1];
+    } else { // latest
+      const st = this.auditStatus || await this.refreshAuditStatus();
+      after = Math.max(0, (st?.entries ?? 0) - limit);
+      this.auditCursors = after > 0 ? [0, after] : [0];
+    }
 
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#64748B;">Loading…</td></tr>`;
+    try {
+      this.auditPage = await api.getAuditEvents({ limit, after_seq: after }, { quiet: true });
+    } catch (e) {
+      this.auditPage = [];
+      tbody.innerHTML = `<tr><td colspan="7" style="color:#FCA5A5;">${escapeHtml(describeApiError(e))}</td></tr>`;
+      return;
+    }
+    const first = this.auditPage[0]?.seq;
+    const last = this.auditPage[this.auditPage.length - 1]?.seq;
+    document.getElementById('audit-page-info').textContent = this.auditPage.length
+      ? `seq ${first}–${last}${this.auditStatus ? ` of ${this.auditStatus.entries}` : ''}`
+      : 'no entries';
+    document.getElementById('audit-prev').disabled = this.auditCursors.length <= 1;
+    document.getElementById('audit-next').disabled = this.auditPage.length < limit;
+    this.renderAuditPage();
+  }
+
+  renderAuditPage() {
+    const tbody = document.getElementById('audit-table-body');
+    if (!tbody) return;
+    const needle = document.getElementById('audit-filter-event').value.trim().toLowerCase();
+    const rows = needle ? this.auditPage.filter(e => String(e.event).toLowerCase().includes(needle)) : this.auditPage;
+    if (rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#64748B;">${needle ? 'No events on this page match the filter.' : 'No events.'}</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = rows.map(e => `
+      <tr>
+        <td><span class="badge badge-info">#${escapeHtml(e.seq)}</span></td>
+        <td><strong style="color:#F1F5F9;">${escapeHtml(e.event)}</strong></td>
+        <td><span class="badge badge-neutral">${escapeHtml(e.actor_role ?? 'system')}</span></td>
+        <td style="font-size:11px; white-space:nowrap;">${escapeHtml(fmtTime(e.created_at))}</td>
+        <td class="payload-cell">${escapeHtml(JSON.stringify(e.payload))}</td>
+        <td style="font-family:var(--font-mono); font-size:10px; color:#64748B;" title="${escapeHtml(e.prev_hash)}">${escapeHtml(shortHash(e.prev_hash, 14))}</td>
+        <td style="font-family:var(--font-mono); font-size:10px; color:var(--accent-cyan);" title="${escapeHtml(e.entry_hash)}">${escapeHtml(shortHash(e.entry_hash, 14))}</td>
+      </tr>`).join('');
+  }
+
+  // LOCAL DEMO ONLY: in-browser simulated chain, kept in the clearly labelled demo box.
+  renderDemoChain() {
+    const tbody = document.getElementById('audit-demo-body');
+    if (!tbody) return;
     tbody.innerHTML = api.localAuditLog.map(e => `
       <tr>
-        <td><span class="badge badge-info">#${e.seq}</span></td>
-        <td><strong style="color:#F1F5F9;">${e.event}</strong></td>
-        <td><span class="badge badge-neutral">${e.actor_role}</span></td>
-        <td style="font-family:var(--font-mono); font-size:10px; color:#64748B;" title="${e.prev_hash}">
-          ${e.prev_hash.substring(0, 14)}...
-        </td>
-        <td style="font-family:var(--font-mono); font-size:10px; color:var(--accent-cyan);" title="${e.entry_hash}">
-          ${e.entry_hash.substring(0, 14)}...
-        </td>
-        <td style="font-family:var(--font-mono); font-size:11px; color:#94A3B8;">
-          ${new Date(e.created_at).toLocaleTimeString()}
-        </td>
-        <td>
-          <button class="btn btn-secondary btn-sm" onclick="window.app.tamperEntry(${e.seq})">Simulate Tamper</button>
-        </td>
-      </tr>
-    `).join('');
+        <td>#${e.seq}</td>
+        <td>${escapeHtml(e.event)}</td>
+        <td style="font-family:var(--font-mono); font-size:10px;">${escapeHtml(shortHash(e.prev_hash, 14))}</td>
+        <td style="font-family:var(--font-mono); font-size:10px;">${escapeHtml(shortHash(e.entry_hash, 14))}</td>
+        <td><button type="button" class="btn btn-secondary btn-sm" onclick="window.app.tamperDemoEntry(${e.seq})">Simulate tamper (demo)</button></td>
+      </tr>`).join('');
+    this.verifyDemoChain();
   }
 
-  tamperEntry(seq) {
+  tamperDemoEntry(seq) {
     api.tamperLogEntry(seq);
-    this.updateTelemetryAndState();
-    this.renderAuditView();
-    alert(`Entry #${seq} payload was modified. Observe the Hash Chain verification status turning RED.`);
+    this.renderDemoChain();
   }
 
-  verifyChainManually() {
-    const status = api.verifyAuditChain();
-    if (status.valid) {
-      alert(`Cryptographic Hash Chain Verified: 100% INTACT across ${status.checked_count} consecutive blocks.\nHead Hash: ${status.headHash}`);
-    } else {
-      alert(`SECURITY ALERT: Cryptographic Chain Broken at Sequence #${status.broken_at_seq}!\n${status.reason}`);
-    }
+  verifyDemoChain() {
+    const box = document.getElementById('audit-demo-status');
+    if (!box) return;
+    const st = api.verifyAuditChain();
+    box.className = `explain-box ${st.valid ? 'success' : 'danger'}`;
+    box.textContent = st.valid
+      ? `Demo chain intact (${st.checked_count} made-up entries).`
+      : `Demo chain broken at seq #${st.broken_at_seq}: ${st.reason}`;
   }
 
-  // --- View 10: Reports View ---
+  // --- View 10: Reports (server) ---
   renderReportsView() {
-    const report = generateSanitizedAuditPackage(this.activeConfig, this.evaluationResults);
-    const previewBox = document.getElementById('report-json-preview');
-    if (previewBox) {
-      previewBox.innerText = JSON.stringify(report, null, 2);
+    // Preview is loaded on demand.
+  }
+
+  reportParams() {
+    const params = {};
+    const runId = document.getElementById('report-run-id').value.trim();
+    if (runId) params.run_id = runId;
+    const tail = document.getElementById('report-audit-tail').value;
+    if (tail !== '') params.audit_tail = Math.min(200, Math.max(1, Number(tail) || 20));
+    return params;
+  }
+
+  async previewJsonReport() {
+    const pre = document.getElementById('report-json-preview');
+    pre.textContent = 'Loading…';
+    try {
+      const report = await api.getJsonReport(this.reportParams(), { quiet: true });
+      pre.textContent = JSON.stringify(report, null, 2);
+    } catch (e) {
+      pre.textContent = `Could not load the report - ${describeApiError(e)}`;
     }
   }
 
-  exportJson() {
-    const report = generateSanitizedAuditPackage(this.activeConfig, this.evaluationResults);
-    downloadJsonReport(report);
+  async downloadReport(format) {
+    try {
+      const qs = format === 'json' ? new URLSearchParams(this.reportParams()).toString() : '';
+      const filename = await api.downloadFile(`/reports/${format}${qs ? `?${qs}` : ''}`, `facetrust_report.${format}`);
+      this.showToast(`Downloaded ${filename}.`, 'success');
+    } catch {
+      // error toast already shown by the API client
+    }
   }
 
   exportCsv() {
     downloadCsvEvaluation(this.evaluationResults);
   }
 
-  // --- View 11: Policy Editor (Admin Only) ---
+  // --- View 11: Policy (GET/PATCH /policy admin; history admin + auditor) ---
   renderPolicyView() {
-    const container = document.getElementById('policy-tunables-container');
-    if (!container) return;
-
-    const keys = Object.keys(APP_CONFIG.tunableRanges);
-    const canEditPolicy = api.can('policy.write');
-    container.innerHTML = keys.map(k => {
-      const meta = APP_CONFIG.tunableRanges[k];
-      let currentVal;
-      if (k.startsWith("liveness.")) {
-        const subKey = k.replace("liveness.", "");
-        currentVal = this.activeConfig.liveness[subKey];
-      } else {
-        currentVal = this.activeConfig[k];
-      }
-
-      return `
-        <div style="background:#171E2C; border:1px solid #243046; border-radius:8px; padding:14px; margin-bottom:12px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-            <strong style="color:#F1F5F9; font-size:13px;">${meta.label}</strong>
-            <span class="badge badge-info" style="font-family:var(--font-mono);">${k}</span>
-          </div>
-          <div style="font-size:11px; color:#64748B; margin-bottom:10px;">${meta.desc}</div>
-          <div style="display:flex; align-items:center; gap:12px;">
-            <input type="number" step="${meta.step}" min="${meta.min}" max="${meta.max}" value="${currentVal}"
-              id="input-tunable-${k.replace('.', '-')}" class="form-input" style="max-width:140px; font-family:var(--font-mono);">
-            <button class="btn btn-secondary btn-sm" onclick="window.app.applyTunable('${k}')" ${canEditPolicy ? '' : 'disabled title="Admin only"'}>Save Tunable</button>
-          </div>
-        </div>
-      `;
-    }).join('');
+    if (api.can('policy.write')) this.loadSystemPolicy();
+    this.loadPolicyHistory();
   }
 
-  async applyTunable(key) {
-    if (!api.can('policy.write')) {
-      this.showToast('Not permitted.', 'error');
-      return;
+  async loadSystemPolicy() {
+    const container = document.getElementById('policy-tunables-container');
+    const meta = document.getElementById('policy-meta');
+    try {
+      this.systemPolicy = await api.getSystemPolicy({ quiet: true });
+    } catch (e) {
+      this.systemPolicy = null;
+      meta.innerHTML = `<span style="color:#FCA5A5;">${escapeHtml(describeApiError(e))}</span>`;
+      container.innerHTML = '';
+      return null;
     }
+    const p = this.systemPolicy;
+    document.getElementById('policy-version-tag').textContent = `v${p.config_version}`;
+    meta.innerHTML = `<strong>config_hash:</strong> <code>${escapeHtml(p.config_hash)}</code> ·
+      <strong>applied:</strong> ${escapeHtml(fmtTime(p.applied_at))}`;
 
-    const input = document.getElementById(`input-tunable-${key.replace('.', '-')}`);
-    if (!input) return;
+    const valueOf = (key) => key.split('.').reduce((node, part) => (node == null ? undefined : node[part]), p.config);
+    container.innerHTML = p.tunables.map(key => {
+      const hint = APP_CONFIG.tunableRanges[key] || {};
+      const id = `policy-input-${key.replace(/\./g, '-')}`;
+      const current = valueOf(key);
+      return `
+        <div style="background:#171E2C; border:1px solid #243046; border-radius:8px; padding:12px; margin-bottom:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <label class="form-label" for="${id}" style="margin:0;">${escapeHtml(hint.label || key)}</label>
+            <span class="badge badge-info" style="font-family:var(--font-mono);">${escapeHtml(key)}</span>
+          </div>
+          ${hint.desc ? `<div style="font-size:11px; color:#64748B; margin:4px 0 8px;">${escapeHtml(hint.desc)}</div>` : ''}
+          <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+            <input type="number" class="form-input" id="${id}" data-key="${escapeHtml(key)}" data-type="${hint.type || 'float'}"
+              data-current="${escapeHtml(current)}" value="${escapeHtml(current)}"
+              ${hint.min != null ? `min="${hint.min}"` : ''} ${hint.max != null ? `max="${hint.max}"` : ''}
+              step="${hint.step ?? 'any'}" style="max-width:160px; font-family:var(--font-mono);">
+            <span style="font-size:11px; color:#64748B;">current: ${escapeHtml(current)}${hint.min != null ? ` · allowed ${hint.min} to ${hint.max}` : ''}</span>
+          </div>
+        </div>`;
+    }).join('');
+    return p;
+  }
 
-    const newVal = parseFloat(input.value);
-    let oldVal;
-    if (key.startsWith("liveness.")) {
-      const subKey = key.replace("liveness.", "");
-      oldVal = this.activeConfig.liveness[subKey];
-      this.activeConfig.liveness[subKey] = newVal;
-    } else {
-      oldVal = this.activeConfig[key];
-      this.activeConfig[key] = newVal;
-    }
-
-    this.activeConfig.config_version++;
-    this.currentConfigHash = await computeConfigHash(this.activeConfig);
-
-    // Record CONFIG_CHANGED event in audit log (FR-3, Page 2)
-    api.addAuditEntry({
-      event: "CONFIG_CHANGED",
-      actor_id: api.currentUser.id,
-      actor_role: "admin",
-      payload: {
-        key,
-        old_value: oldVal,
-        new_value: newVal,
-        new_config_version: this.activeConfig.config_version,
-        new_config_hash: this.currentConfigHash
+  reviewPolicyChanges() {
+    const p = this.systemPolicy;
+    if (!p) return;
+    const changes = {};
+    const rows = [];
+    document.querySelectorAll('#policy-tunables-container input[data-key]').forEach(input => {
+      if (input.value === '') return;
+      const value = input.dataset.type === 'int' ? parseInt(input.value, 10) : Number(input.value);
+      const current = Number(input.dataset.current);
+      if (!Number.isNaN(value) && value !== current) {
+        changes[input.dataset.key] = value;
+        rows.push(`<li><code>${escapeHtml(input.dataset.key)}</code>: ${escapeHtml(input.dataset.current)} → <strong>${escapeHtml(value)}</strong></li>`);
       }
     });
+    if (rows.length === 0) {
+      this.showToast('No tunable was changed.', 'error');
+      return;
+    }
+    const loadedVersion = p.config_version;
+    this.openConfirmDialog({
+      title: `Change system policy (v${loadedVersion})`,
+      bodyHtml: `<ul class="reason-list" style="color:#CBD5E1;">${rows.join('')}</ul>
+        <div style="margin-top:8px;">A new policy version is created and the change is written to the audit log.</div>`,
+      confirmLabel: 'Apply policy change',
+      onConfirm: async ({ reason }) => {
+        // PATCH /policy has no expected_version field, so re-read the version right before
+        // sending and stop if someone else changed it (best effort; the server does not lock).
+        const fresh = await api.getSystemPolicy({ quiet: true });
+        if (fresh.config_version !== loadedVersion) {
+          await this.loadSystemPolicy();
+          throw new Error(`The policy changed to v${fresh.config_version} since you loaded v${loadedVersion}. Review the new values and try again.`);
+        }
+        const res = await api.updateSystemPolicy(changes, reason, { quiet: true });
+        this.showToast(`Policy updated to v${res.config_version}.`, 'success');
+        await this.loadSystemPolicy();
+        this.loadPolicyHistory();
+        this.loadPolicy(); // header pill / threshold policy card
+      }
+    });
+  }
 
-    this.updateTelemetryAndState();
-    alert(`Configuration Updated: ${key} = ${newVal}. Version bumped to v${this.activeConfig.config_version}. Audit event appended.`);
+  async loadPolicyHistory() {
+    const tbody = document.getElementById('policy-history-body');
+    if (!tbody) return;
+    try {
+      // /policy/history has no reason field; /threshold/policy/history reads the same
+      // policy_versions rows and does, so reasons are matched by version number.
+      const [hist, withReasons] = await Promise.all([
+        api.getSystemPolicyHistory({ limit: 50 }, { quiet: true }),
+        api.getThresholdPolicyHistory({ limit: 50 }, { quiet: true }).catch(() => null)
+      ]);
+      const reasons = new Map((withReasons?.items || []).map(v => [v.version, v.reason]));
+      tbody.innerHTML = hist.items.length === 0
+        ? `<tr><td colspan="6" style="text-align:center; color:#64748B;">No versions.</td></tr>`
+        : hist.items.map(v => `
+          <tr>
+            <td>v${escapeHtml(v.config_version)} ${v.is_active ? '<span class="badge badge-success">active</span>' : ''}</td>
+            <td style="font-size:11px;">${escapeHtml(fmtTime(v.applied_at))}</td>
+            <td style="font-family:var(--font-mono); font-size:10px;" title="${escapeHtml(v.applied_by ?? '')}">${escapeHtml(shortHash(v.applied_by ?? 'system', 10))}</td>
+            <td>${v.changes.length
+              ? `<ul class="reason-list" style="color:#CBD5E1;">${v.changes.map(c => `<li><code>${escapeHtml(c.key)}</code>: ${escapeHtml(c.old)} → <strong>${escapeHtml(c.new)}</strong></li>`).join('')}</ul>`
+              : '<span style="font-size:11px; color:#64748B;">initial version</span>'}</td>
+            <td style="font-size:12px;">${reasons.has(v.config_version) ? escapeHtml(reasons.get(v.config_version) ?? '') : '<span style="color:#64748B;">n/a</span>'}</td>
+            <td style="font-family:var(--font-mono); font-size:10px;" title="${escapeHtml(v.config_hash)}">${escapeHtml(shortHash(v.config_hash, 14))}</td>
+          </tr>`).join('');
+    } catch (e) {
+      tbody.innerHTML = `<tr><td colspan="6" style="color:#FCA5A5;">${escapeHtml(describeApiError(e))}</td></tr>`;
+    }
+  }
+
+  // --- View 12: Users (admin) ---
+  renderUsersView() {
+    this.loadUsers(0);
+  }
+
+  async loadUsers(direction) {
+    const tbody = document.getElementById('users-table-body');
+    if (!tbody) return;
+    const limit = 25;
+    if (direction === 0) this.usersOffset = 0;
+    else this.usersOffset = Math.max(0, this.usersOffset + direction * limit);
+    try {
+      const data = await api.listUsers({ limit, offset: this.usersOffset }, { quiet: true });
+      const me = api.currentUser?.id;
+      tbody.innerHTML = data.items.map(u => {
+        const self = u.id === me;
+        const options = Object.values(APP_CONFIG.roles)
+          .map(r => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${r}</option>`).join('');
+        return `
+          <tr>
+            <td>${escapeHtml(u.email)}${self ? ' <span class="badge badge-info">you</span>' : ''}</td>
+            <td>
+              <label class="visually-hidden" for="role-${escapeHtml(u.id)}">Role for ${escapeHtml(u.email)}</label>
+              <select class="form-select" id="role-${escapeHtml(u.id)}" style="min-width:110px;" ${u.is_active ? '' : 'disabled'}>${options}</select>
+            </td>
+            <td>${u.is_active ? '<span class="badge badge-success">active</span>' : '<span class="badge badge-neutral">deactivated</span>'}</td>
+            <td style="font-size:11px;">${escapeHtml(fmtTime(u.created_at))}</td>
+            <td style="font-size:11px;">${u.last_login_at ? escapeHtml(fmtTime(u.last_login_at)) : '<span style="color:#64748B;">never</span>'}</td>
+            <td style="white-space:nowrap;">
+              <button type="button" class="btn btn-secondary btn-sm" data-user="${escapeHtml(u.id)}" data-email="${escapeHtml(u.email)}"
+                onclick="window.app.saveUserRole(this.dataset.user, this.dataset.email)" ${u.is_active ? '' : 'disabled'}>Save role</button>
+              <button type="button" class="btn btn-danger btn-sm" data-user="${escapeHtml(u.id)}" data-email="${escapeHtml(u.email)}"
+                onclick="window.app.deactivateUser(this.dataset.user, this.dataset.email)"
+                ${u.is_active && !self ? '' : 'disabled'} ${self ? 'title="You cannot deactivate your own account"' : ''}>Deactivate</button>
+            </td>
+          </tr>`;
+      }).join('') || `<tr><td colspan="6" style="text-align:center; color:#64748B;">No users.</td></tr>`;
+      document.getElementById('users-page-info').textContent =
+        `${data.total === 0 ? 0 : this.usersOffset + 1}–${this.usersOffset + data.items.length} of ${data.total}`;
+      document.getElementById('users-prev').disabled = this.usersOffset === 0;
+      document.getElementById('users-next').disabled = this.usersOffset + limit >= data.total;
+    } catch (e) {
+      tbody.innerHTML = `<tr><td colspan="6" style="color:#FCA5A5;">${escapeHtml(describeApiError(e))}</td></tr>`;
+    }
+  }
+
+  async saveUserRole(userId, email) {
+    const role = document.getElementById(`role-${userId}`)?.value;
+    if (!role) return;
+    if (!confirm(`Change the role of ${email} to "${role}"?`)) {
+      this.loadUsers(0);
+      return;
+    }
+    try {
+      await api.updateUserRole(userId, role, { quiet: true });
+      this.showToast(`${email} is now ${role}.`, 'success');
+      if (userId === api.currentUser?.id) {
+        // Own role changed: refresh the session user and the permission-based UI.
+        await api.me();
+        this.renderUserHeader();
+        this.updateRolePermissionsUI();
+        if (!api.can('users.manage')) {
+          this.switchView('dashboard');
+          return;
+        }
+      }
+    } catch (e) {
+      this.showToast(describeApiError(e), 'error');
+    }
+    this.loadUsers(0);
+  }
+
+  async deactivateUser(userId, email) {
+    if (!confirm(`Deactivate ${email}? Their sessions are revoked and they can no longer sign in. There is no reactivate endpoint.`)) return;
+    try {
+      await api.deactivateUser(userId, { quiet: true });
+      this.showToast(`${email} deactivated.`, 'success');
+    } catch (e) {
+      this.showToast(describeApiError(e), 'error');
+    }
+    this.loadUsers(0);
   }
 
   // Modal actions
