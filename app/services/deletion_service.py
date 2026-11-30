@@ -143,7 +143,6 @@ def execute_privacy_deletion(
             # If already removed from disk, record as sanitized
             shredded_count += 1
 
-  
     # 3. Create non-reversible cryptographic pseudonym hash of the subject code
     subject_hash = create_subject_pseudonym(subject.subject_code)
     deleted_timestamp = utcnow()
@@ -212,7 +211,18 @@ def execute_privacy_deletion(
 
 
 def get_deletion_receipt(db: Session, tombstone_hash: str) -> DeletionReceipt:
-    """Retrieve verifiable deletion receipt from the tamper-evident audit log."""
+    """Retrieve a verifiable deletion receipt from the audit log.
+
+    Args:
+        db: Active database session.
+        tombstone_hash: Pseudonymous hash identifying the deletion event.
+
+    Returns:
+        The reconstructed :class:`DeletionReceipt`.
+
+    Raises:
+        AppError: If no matching tombstone exists.
+    """
     logs = db.scalars(
         select(AuditLog)
         .where(AuditLog.event == "SUBJECT_PERMANENTLY_DELETED")
@@ -225,7 +235,7 @@ def get_deletion_receipt(db: Session, tombstone_hash: str) -> DeletionReceipt:
         except Exception:
             continue
         if payload.get("tombstone_hash") == tombstone_hash:
-            deleted_at_val = payload.get("deleted_at")
+            deleted_at_val: str | None = payload.get("deleted_at")
             if deleted_at_val:
                 try:
                     deleted_at = datetime.fromisoformat(deleted_at_val.replace("Z", "+00:00"))
@@ -249,7 +259,19 @@ def get_deletion_receipt(db: Session, tombstone_hash: str) -> DeletionReceipt:
 
 
 def verify_deletion_tombstone(db: Session, tombstone_hash: str) -> dict[str, Any]:
-    """Verify that a deletion tombstone exists and remains untampered in the audit log."""
+    """Verify that a deletion tombstone exists in the append-only audit log.
+
+    Args:
+        db: Active database session.
+        tombstone_hash: Pseudonymous hash identifying the deletion event.
+
+    Returns:
+        A response dictionary with ``verified``, audit sequence, and a
+        human-readable statement.
+
+    Raises:
+        AppError: If no matching tombstone exists.
+    """
     logs = db.scalars(
         select(AuditLog)
         .where(AuditLog.event == "SUBJECT_PERMANENTLY_DELETED")
