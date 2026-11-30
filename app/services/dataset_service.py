@@ -176,7 +176,7 @@ def ingest_subject_image(
         )
 
     # Image validation using security engine
-    config = policy_service.get_active_config(db)
+    config, policy = policy_service.get_active_policy(db)
     limits = config["limits"]
     validated: ValidatedImage = validate_image(
         file_bytes, limits=limits, claimed_name=original_filename
@@ -209,7 +209,9 @@ def ingest_subject_image(
 
         from app.services.embedding_service import extract_and_encrypt_image_embedding
 
-        vector, model_name, model_version, dim = extract_and_encrypt_image_embedding(validated)
+        vector, model_name, model_version, dim = extract_and_encrypt_image_embedding(
+            validated, policy.config_hash
+        )
         db.add(
             BiometricEmbedding(
                 id=str(uuid.uuid4()),

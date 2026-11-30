@@ -10,15 +10,15 @@ from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import audit
 from app.core.crypto import encrypt_embedding
 from app.core.errors import AppError
-from app.models.dataset import BiometricEmbedding, SubjectImage
+from app.models.dataset import BiometricEmbedding, ConsentStatus, SubjectImage
 from app.services import policy_service
 from engine.dataset_validator import ValidatedImage, validate_image
 from engine.embeddings import extract_embedding
 from engine.errors import EngineError
 from engine.face_backends import FaceRecognitionBackend
-from engine.hashing import config_hash
 
 
 def _pixel_descriptor(validated: ValidatedImage) -> list[float]:
@@ -28,48 +28,98 @@ def _pixel_descriptor(validated: ValidatedImage) -> list[float]:
     return (gray.reshape(-1) / 127.5 - 1.0).tolist()
 
 
+def _raise_rejection(decision) -> None:
+    """Turn an engine EMBEDDING_REJECTED decision into a client-facing EngineError."""
+    code = decision.rules_fired[0] if decision.rules_fired else "EMB-NO-FACE"
+    reason = decision.reasons[0] if decision.reasons else "No usable face was found"
+    raise EngineError(code, reason)
+
+
 def extract_and_encrypt_image_embedding(
     validated: ValidatedImage,
+    cfg_hash: str,
 ) -> tuple[list[float], str, str, int]:
-    """Prefer dlib-resnet-128d; otherwise return an explicit pixel fallback."""
+    """Extract a dlib-resnet-128d vector, rejecting images without exactly one usable face.
+
+    The pixel-descriptor fallback is used ONLY when the dlib backend cannot be
+    loaded (EMB-BACKEND-UNAVAILABLE). When the backend is available, a missing
+    vector (no face, multiple faces, invalid embedding) rejects the image with
+    the engine's error code; backend runtime errors propagate unchanged.
+    """
     try:
         backend = FaceRecognitionBackend()
-        config = {"config_hash": "standalone"}
-        cfg_hash = "0" * 64
-        decision, vector = extract_embedding(validated, backend, cfg_hash)
-        if vector is not None:
-            return vector.tolist(), backend.name, backend.version, backend.dim
-    except EngineError:
-        pass
+    except EngineError as exc:
+        if exc.code != "EMB-BACKEND-UNAVAILABLE":
+            raise
+        return _pixel_descriptor(validated), "pixel-descriptor-fallback", "1.0.0", 128
 
-    return _pixel_descriptor(validated), "pixel-descriptor-fallback", "1.0.0", 128
+    decision, vector = extract_embedding(validated, backend, cfg_hash)
+    if vector is None:
+        _raise_rejection(decision)
+    return vector.tolist(), backend.name, backend.version, backend.dim
 
 
 def embed_subject_image(
     db: Session,
     subject_id: str,
     image_id: str,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+    ip: str | None = None,
 ) -> dict:
-    """Extract and persist dlib embedding metadata for a stored subject image."""
+    """Extract and persist dlib embedding metadata for a stored subject image.
+
+    Fail-closed on consent: only subjects whose consent is GRANTED are embedded.
+    Every accepted/rejected attempt writes an EMBEDDING_CREATED/EMBEDDING_REJECTED
+    audit event. Audit payloads never contain vectors.
+    """
     image = db.get(SubjectImage, image_id)
     if image is None or image.subject_id != subject_id:
         raise AppError("NOT-FOUND", detail="Subject image not found")
 
+    def _audit_rejection(code: str, cfg_hash: str | None = None) -> None:
+        db.rollback()
+        audit.record(
+            db,
+            event="EMBEDDING_REJECTED",
+            actor_id=actor_id,
+            actor_role=actor_role,
+            ip=ip,
+            payload={
+                "subject_id": subject_id,
+                "image_id": image_id,
+                "error_code": code,
+                "config_hash": cfg_hash,
+            },
+        )
+
+    subject = image.subject
+    if subject is None or subject.consent_status != ConsentStatus.GRANTED.value:
+        status = subject.consent_status if subject is not None else "missing"
+        _audit_rejection("CON-WITHDRAWN")
+        raise EngineError(
+            "CON-WITHDRAWN",
+            f"Cannot embed image: subject consent status is '{status}'",
+        )
+
     from app.services.dataset_service import get_decrypted_image
 
-    decrypted = get_decrypted_image(image)
-    config = policy_service.get_active_config(db)
-    validated = validate_image(
-        decrypted,
-        limits=config["limits"],
-        claimed_name=image.original_filename,
-    )
-
-    backend = FaceRecognitionBackend()
-    decision, vector = extract_embedding(validated, backend, config_hash(config))
-    if vector is None:
-        code = decision.rules_fired[0] if decision.rules_fired else "EMB-NO-FACE"
-        raise EngineError(code, decision.reasons[0] if decision.reasons else "No face detected")
+    config, policy = policy_service.get_active_policy(db)
+    cfg_hash = policy.config_hash
+    try:
+        decrypted = get_decrypted_image(image)
+        validated = validate_image(
+            decrypted,
+            limits=config["limits"],
+            claimed_name=image.original_filename,
+        )
+        backend = FaceRecognitionBackend()
+        decision, vector = extract_embedding(validated, backend, cfg_hash)
+        if vector is None:
+            _raise_rejection(decision)
+    except EngineError as exc:
+        _audit_rejection(exc.code, cfg_hash)
+        raise
 
     row = db.scalar(
         select(BiometricEmbedding).where(BiometricEmbedding.image_id == image_id)
@@ -90,7 +140,24 @@ def embed_subject_image(
             vector_dim=backend.dim,
         )
         db.add(row)
-    db.commit()
+    db.flush()
+    # Commits the embedding row and the audit entry atomically.
+    audit.record(
+        db,
+        event="EMBEDDING_CREATED",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        ip=ip,
+        payload={
+            "subject_id": subject_id,
+            "image_id": image_id,
+            "embedding_id": row.id,
+            "model_name": row.model_name,
+            "model_version": row.model_version,
+            "vector_dim": row.vector_dim,
+            "config_hash": cfg_hash,
+        },
+    )
     db.refresh(row)
     return {
         "id": row.id,

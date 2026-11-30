@@ -136,7 +136,14 @@ def embed_subject_image(
 ) -> EmbeddingMetadataResponse:
     """Run real dlib extraction and replace the encrypted embedding for this image."""
     enforce(request, "dataset.embed", 30, 60, identity=user.id)
-    metadata = embedding_service.embed_subject_image(db, subject_id, image_id)
+    metadata = embedding_service.embed_subject_image(
+        db,
+        subject_id,
+        image_id,
+        actor_id=user.id,
+        actor_role=user.role,
+        ip=client_ip(request),
+    )
     return EmbeddingMetadataResponse.model_validate(metadata)
 
 
