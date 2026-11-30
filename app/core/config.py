@@ -107,3 +107,62 @@ class Settings(BaseSettings):
     def cors_origin_list(self) -> list[str]:
         """Parse the comma-separated CORS setting into stripped origins."""
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
+
+    @property
+    def insecure_defaults_in_use(self) -> list[str]:
+        """List development-only defaults that are still active.
+
+        Used for startup warnings; it does not raise or block startup.
+        """
+        problems: list[str] = []
+        if self.secret_key == INSECURE_DEFAULT_SECRET:
+            problems.append("SECRET_KEY is the public placeholder")
+        if not self.biometric_encryption_key:
+            problems.append("BIOMETRIC_ENCRYPTION_KEY is not set")
+        if self.biometric_encryption_key in PUBLISHED_EXAMPLE_KEYS:
+            problems.append("BIOMETRIC_ENCRYPTION_KEY is a published example key")
+        if not self.cookie_secure:
+            problems.append("COOKIE_SECURE is false (cookies sent over HTTP)")
+        return problems
+
+    def validate_for_runtime(self) -> None:
+        """Hard-fail unsafe production configuration at startup.
+
+        Development and testing may run with placeholders so the local and CI
+        environments stay usable. Production, however, must have a real secret
+        key, a Fernet key that is not in ``PUBLISHED_EXAMPLE_KEYS``, and secure
+        cookies.
+
+        Raises:
+            RuntimeError: If any production-only safety check fails.
+
+        Returns:
+            ``None``; the call is a validation side effect only.
+        """
+        if not self.is_production:
+            return
+
+        if self.secret_key == INSECURE_DEFAULT_SECRET:
+            raise RuntimeError(
+                "Refusing to start in production with the default SECRET_KEY. "
+                "Generate one with: python -c \"import secrets; print(secrets.token_hex(32))\""
+            )
+        if len(set(self.secret_key)) < 10:
+            raise RuntimeError("SECRET_KEY is too weak for production")
+        if not self.biometric_encryption_key:
+            raise RuntimeError("BIOMETRIC_ENCRYPTION_KEY is required in production")
+        if self.biometric_encryption_key in PUBLISHED_EXAMPLE_KEYS:
+            raise RuntimeError(
+                "Refusing to start in production with a published example "
+                "BIOMETRIC_ENCRYPTION_KEY. Generate a fresh key with: "
+                "python -c \"from cryptography.fernet import Fernet; "
+                "print(Fernet.generate_key().decode())\""
+            )
+        if not self.cookie_secure:
+            raise RuntimeError("COOKIE_SECURE must be true in production (HTTPS only)")
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the cached process-wide settings object."""
+    return Settings()
