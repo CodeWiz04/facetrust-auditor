@@ -145,7 +145,7 @@ export function evaluateLivenessCues(cues, config = APP_CONFIG.defaults.liveness
   };
   if (!details.blur.passed) {
     violations.push({
-      rule: "LIV-BLUR-LOW",
+      rule: "LIV-BLURRY",
       reason: `Blur score ${cues.blur.toFixed(1)} < minimum ${config.blur_min.toFixed(1)} (Paper/Printed attack defocus)`
     });
   }
@@ -159,7 +159,7 @@ export function evaluateLivenessCues(cues, config = APP_CONFIG.defaults.liveness
   };
   if (!details.hf.passed) {
     violations.push({
-      rule: "LIV-HF-EXCESSIVE",
+      rule: "LIV-SCREEN-MOIRE",
       reason: `High frequency ratio ${cues.hf.toFixed(3)} > maximum ${config.hf_max.toFixed(2)} (Screen moire / print dot grid)`
     });
   }
@@ -173,7 +173,7 @@ export function evaluateLivenessCues(cues, config = APP_CONFIG.defaults.liveness
   };
   if (!details.glare.passed) {
     violations.push({
-      rule: "LIV-GLARE-EXCESSIVE",
+      rule: "LIV-GLARE-DETECTED",
       reason: `Glare ratio ${(cues.glare * 100).toFixed(2)}% > maximum ${(config.glare_max * 100).toFixed(1)}% (Reflective screen/photo paper)`
     });
   }
@@ -188,7 +188,7 @@ export function evaluateLivenessCues(cues, config = APP_CONFIG.defaults.liveness
   };
   if (!details.brightness.passed) {
     violations.push({
-      rule: cues.brightness < config.bright_min ? "LIV-UNDEREXPOSED" : "LIV-OVEREXPOSED",
+      rule: cues.brightness < config.bright_min ? "LIV-TOO-DARK" : "LIV-TOO-BRIGHT",
       reason: `Mean luminance ${cues.brightness.toFixed(1)} outside allowed [${config.bright_min}, ${config.bright_max}]`
     });
   }
