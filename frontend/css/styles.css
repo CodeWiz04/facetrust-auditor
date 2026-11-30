@@ -927,3 +927,23 @@ canvas {
 .rule-list li { font-size: 12px; color: #CBD5E1; margin-bottom: 6px; }
 .reason-list { padding-left: 18px; margin: 6px 0 0; font-size: 12px; color: #94A3B8; }
 .history-detail-row td { background: var(--bg-canvas); }
+
+/* ===== Pagers, demo box (P1-4 deletion/audit/policy/users) ===== */
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.demo-box { border: 1px dashed var(--accent-amber); }
+.demo-box > summary { list-style: revert; }
+.payload-cell {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #94A3B8;
+  max-width: 320px;
+  word-break: break-all;
+}

@@ -408,15 +408,22 @@ class ApiClient {
 
   // --- Exports: kind is 'threshold' or 'subgroups'; format 'json' | 'csv' ---
   async downloadRunExport(kind, runId, format) {
-    const resp = await this.request(
-      'GET',
+    return this.downloadFile(
       `/${kind}/runs/${encodeURIComponent(runId)}/export?format=${encodeURIComponent(format)}`,
-      { raw: true }
+      `${kind}-run-${runId}.${format}`
     );
+  }
+
+  /**
+   * GET a file endpoint and save it. The backend does not expose Content-Disposition to
+   * cross-origin pages, so fallbackName is normally used.
+   */
+  async downloadFile(path, fallbackName) {
+    const resp = await this.request('GET', path, { raw: true });
     const blob = await resp.blob();
     const disposition = resp.headers.get('Content-Disposition') || '';
-    const match = disposition.match(/filename="([^"]+)"/);
-    const filename = match ? match[1] : `${kind}-run-${runId}.${format}`;
+    const match = disposition.match(/filename="?([^";]+)"?/);
+    const filename = match ? match[1] : fallbackName;
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -428,6 +435,77 @@ class ApiClient {
     return filename;
   }
 
+  // --- Privacy deletion (FR-6) ---
+  /** POST /deletion/subjects/{id} - body { confirm: true, reason? } -> DeletionReceipt */
+  async deleteSubject(subjectId, reason, opts = {}) {
+    const body = { confirm: true };
+    if (reason) body.reason = reason;
+    const receipt = await this.request('POST', `/deletion/subjects/${encodeURIComponent(subjectId)}`, { json: body, ...opts });
+    this.refreshSubjects().catch(() => {});
+    return receipt;
+  }
+
+  async listDeletionHistory(params = {}, opts = {}) {
+    return this.request('GET', `/deletion/history${queryString(params)}`, opts);
+  }
+
+  async verifyDeletion(tombstoneHash, opts = {}) {
+    return this.request('GET', `/deletion/verify/${encodeURIComponent(tombstoneHash)}`, opts);
+  }
+
+  async getDeletionReceipt(tombstoneHash, opts = {}) {
+    return this.request('GET', `/deletion/receipts/${encodeURIComponent(tombstoneHash)}`, opts);
+  }
+
+  // --- Audit log (admin, auditor) ---
+  /** GET /audit/events?limit=&after_seq= - entries in chain order after the cursor. */
+  async getAuditEvents(params = {}, opts = {}) {
+    const data = await this.request('GET', `/audit/events${queryString(params)}`, opts);
+    return data?.items || [];
+  }
+
+  /** GET /audit/verify -> { chain_ok, entries, broken_at, reason, head_hash } */
+  async verifyAudit(opts = {}) {
+    return this.request('GET', '/audit/verify', opts);
+  }
+
+  // --- Reports (admin, auditor) ---
+  async getJsonReport(params = {}, opts = {}) {
+    return this.request('GET', `/reports/json${queryString(params)}`, opts);
+  }
+
+  // --- System policy (GET/PATCH admin; history admin + auditor) ---
+  async getSystemPolicy(opts = {}) {
+    return this.request('GET', '/policy', opts);
+  }
+
+  /** PATCH /policy - body { changes: {key: value}, confirm: true, reason } */
+  async updateSystemPolicy(changes, reason, opts = {}) {
+    return this.request('PATCH', '/policy', { json: { changes, confirm: true, reason }, ...opts });
+  }
+
+  async getSystemPolicyHistory(params = {}, opts = {}) {
+    return this.request('GET', `/policy/history${queryString(params)}`, opts);
+  }
+
+  /** Same policy_versions store; this endpoint also returns each version's reason. */
+  async getThresholdPolicyHistory(params = {}, opts = {}) {
+    return this.request('GET', `/threshold/policy/history${queryString(params)}`, opts);
+  }
+
+  // --- Users (admin) ---
+  async listUsers(params = {}, opts = {}) {
+    return this.request('GET', `/users${queryString(params)}`, opts);
+  }
+
+  async updateUserRole(userId, role, opts = {}) {
+    return this.request('PATCH', `/users/${encodeURIComponent(userId)}/role`, { json: { role }, ...opts });
+  }
+
+  async deactivateUser(userId, opts = {}) {
+    return this.request('POST', `/users/${encodeURIComponent(userId)}/deactivate`, opts);
+  }
+
   // --- Liveness (FR-5) ---
   /** POST /liveness/check (multipart field "file") -> LivenessCheckResponse */
   async checkLiveness(file, opts = {}) {
@@ -436,7 +514,9 @@ class ApiClient {
     return this.request('POST', '/liveness/check', { formData, ...opts });
   }
 
-  // --- Append-Only Audit Logging with Cryptographic Hash Chain ---
+  // --- LOCAL DEMO ONLY (not real data) ---
+  // In-browser simulated hash chain used by the "Local demo" box in the Audit view and by the
+  // not-yet-wired evaluation suite. Real audit data comes from getAuditEvents()/verifyAudit().
   initDefaultAuditLog() {
     const genesisHash = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
     let prev = genesisHash;
@@ -502,22 +582,7 @@ class ApiClient {
     return entry;
   }
 
-  async getAuditEvents(limit = 100) {
-    if (this.isBackendOnline) {
-      try {
-        const resp = await fetch(`${this.baseUrl}/audit/events?limit=${limit}`, { credentials: 'include' });
-        if (resp.ok) {
-          const data = await resp.json();
-          return data.items || [];
-        }
-      } catch (e) {
-        console.warn("Backend audit events fetch failed, using local", e);
-      }
-    }
-    return [...this.localAuditLog].reverse().slice(0, limit);
-  }
-
-  // Chain Verification: recomputes sequential hashes
+  // LOCAL DEMO ONLY (not real data): recomputes the in-browser simulated chain
   verifyAuditChain() {
     for (let i = 0; i < this.localAuditLog.length; i++) {
       const current = this.localAuditLog[i];

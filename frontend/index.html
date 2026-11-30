@@ -162,7 +162,7 @@
               </div>
               <span class="nav-badge" id="sidebar-audit-count">6</span>
             </div>
-            <div class="nav-item" data-view="reports">
+            <div class="nav-item" data-view="reports" data-perm="reports.read">
               <div class="nav-item-content">
                 <span class="nav-icon" data-icon="fileText"></span>
                 <span>Sanitized Reports</span>
@@ -172,10 +172,16 @@
 
           <div class="nav-group">
             <div class="nav-group-title">Administration</div>
-            <div class="nav-item" data-view="policy">
+            <div class="nav-item" data-view="policy" data-perm="policy.read">
               <div class="nav-item-content">
                 <span class="nav-icon" data-icon="lock"></span>
                 <span>Policy & Tunables</span>
+              </div>
+            </div>
+            <div class="nav-item" data-view="users" data-perm="users.manage">
+              <div class="nav-item-content">
+                <span class="nav-icon" data-icon="users"></span>
+                <span>Users</span>
               </div>
             </div>
           </div>
@@ -814,21 +820,71 @@
             </div>
           </div>
 
+          <div class="grid-2">
+            <div class="card" data-perm="subject.delete">
+              <div class="card-header">
+                <div class="card-title">Permanently Delete a Subject</div>
+                <span class="card-tag">Admin · High impact</span>
+              </div>
+              <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 12px;">
+                Shreds the subject's encrypted images, destroys their embeddings, purges the records and issues a verifiable receipt.
+                This cannot be undone. You will be asked to type the subject code to confirm.
+              </p>
+              <div class="form-group">
+                <label class="form-label" for="deletion-subject-select">Subject</label>
+                <select class="form-select" id="deletion-subject-select"></select>
+              </div>
+              <button type="button" class="btn btn-danger btn-sm" onclick="window.app.openDeleteDialog()">
+                <span data-icon="trash2"></span> Delete permanently…
+              </button>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">Verify a Deletion Receipt</div>
+                <span class="card-tag">GET /deletion/verify</span>
+              </div>
+              <form id="deletion-verify-form">
+                <div class="form-group">
+                  <label class="form-label" for="deletion-verify-hash">Tombstone hash (64 hex characters)</label>
+                  <input type="text" class="form-input" id="deletion-verify-hash" required pattern="[0-9a-f]{64}"
+                         style="font-family: var(--font-mono);" autocomplete="off" spellcheck="false">
+                </div>
+                <button type="submit" class="btn btn-secondary btn-sm">Verify</button>
+              </form>
+              <div id="deletion-verify-result" class="explain-box" role="status" style="margin-top: 12px;" hidden></div>
+            </div>
+          </div>
+
+          <div class="card" id="deletion-receipt-card" hidden>
+            <div class="card-header">
+              <div class="card-title">Deletion Receipt</div>
+              <span class="card-tag" id="deletion-receipt-tag">DeletionReceipt</span>
+            </div>
+            <div id="deletion-receipt-body"></div>
+          </div>
+
           <div class="card">
             <div class="card-header">
-              <div class="card-title">Execute Consent Revocation</div>
-              <span class="card-tag">High-Impact Action</span>
+              <div class="card-title">Deletion History</div>
+              <span class="card-tag">GET /deletion/history · zero PII</span>
             </div>
-            <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 14px;">
-              Revoking consent irreversibly destroys the encrypted biometric vector and deletes raw image ciphertext from disk. An immutable tombstone entry is appended to the audit hash chain without leaking personal data.
-            </p>
-            <div class="form-group" style="max-width: 400px;">
-              <label class="form-label">Select Active Consented Subject</label>
-              <select class="form-select" id="deletion-subject-select"></select>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Deleted at</th><th>Subject hash</th><th>Images shredded</th><th>Embeddings destroyed</th>
+                    <th>Status</th><th>By role</th><th>Tombstone</th><th></th>
+                  </tr>
+                </thead>
+                <tbody id="deletion-history-body"></tbody>
+              </table>
             </div>
-            <button class="btn btn-danger btn-sm" data-perm="subject.write" onclick="window.app.triggerWithdrawConsent(document.getElementById('deletion-subject-select').value)">
-              <span data-icon="trash2"></span> Revoke Consent & Cryptographically Zeroize
-            </button>
+            <div class="pager">
+              <button type="button" class="btn btn-secondary btn-sm" id="deletion-prev">‹ Newer</button>
+              <span id="deletion-page-info"></span>
+              <button type="button" class="btn btn-secondary btn-sm" id="deletion-next">Older ›</button>
+            </div>
           </div>
         </section>
 
@@ -864,34 +920,69 @@
               </p>
             </div>
             <div class="section-actions">
-              <button class="btn btn-primary btn-sm" data-perm="audit.read" onclick="window.app.verifyChainManually()">
-                <span data-icon="shield"></span> Verify Chain Integrity
+              <button type="button" class="btn btn-primary btn-sm" onclick="window.app.verifyAuditChain()">
+                <span data-icon="shield"></span> Verify chain (server)
               </button>
             </div>
           </div>
 
+          <div id="audit-verify-box" class="explain-box" role="status" style="margin-bottom: 16px;">Not verified yet.</div>
+
           <div class="card">
             <div class="card-header">
-              <div class="card-title">Cryptographic Event Sequence</div>
-              <span class="card-tag">Append-Only Immutable Ledger</span>
+              <div class="card-title">Audit Events</div>
+              <span class="card-tag">GET /audit/events</span>
+            </div>
+            <form id="audit-filter-form" class="filter-row">
+              <div class="form-group">
+                <label class="form-label" for="audit-filter-event">Event name contains (this page only)</label>
+                <input type="text" class="form-input" id="audit-filter-event" placeholder="e.g. CONFIG_CHANGED">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="audit-page-size">Page size</label>
+                <select class="form-select" id="audit-page-size">
+                  <option value="25">25</option>
+                  <option value="50" selected>50</option>
+                  <option value="100">100</option>
+                </select>
+              </div>
+            </form>
+            <div class="form-hint" style="margin-bottom: 8px;">
+              The API has no server-side event filter; this box filters the page that is loaded.
             </div>
             <div class="table-container">
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Seq #</th>
-                    <th>Security Event</th>
-                    <th>Actor Role</th>
-                    <th>Previous Block Hash</th>
-                    <th>Entry Hash</th>
-                    <th>Timestamp</th>
-                    <th>Tamper Simulator</th>
+                    <th>Seq</th><th>Event</th><th>Actor role</th><th>When</th><th>Payload</th><th>prev_hash</th><th>entry_hash</th>
                   </tr>
                 </thead>
                 <tbody id="audit-table-body"></tbody>
               </table>
             </div>
+            <div class="pager">
+              <button type="button" class="btn btn-secondary btn-sm" id="audit-first">« Oldest</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="audit-prev">‹ Previous</button>
+              <span id="audit-page-info"></span>
+              <button type="button" class="btn btn-secondary btn-sm" id="audit-next">Next ›</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="audit-latest">Latest »</button>
+            </div>
           </div>
+
+          <details class="card demo-box">
+            <summary class="card-title" style="cursor: pointer;">Local demo (not real data): tamper simulation</summary>
+            <p style="font-size: 12px; color: var(--accent-amber); margin: 10px 0;">
+              Everything in this box runs only in your browser on a made-up chain. It does not read or change the server's audit log.
+            </p>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="window.app.verifyDemoChain()">Verify demo chain</button>
+            <div id="audit-demo-status" class="explain-box" style="margin: 10px 0;"></div>
+            <div class="table-container">
+              <table class="data-table">
+                <thead><tr><th>Seq</th><th>Event</th><th>prev_hash</th><th>entry_hash</th><th></th></tr></thead>
+                <tbody id="audit-demo-body"></tbody>
+              </table>
+            </div>
+          </details>
         </section>
 
         <!-- ================= VIEW 10: REPORTS ================= -->
@@ -903,22 +994,40 @@
                 PII-redacted defensible security report ready for reviewer evaluation and reproducible demonstration.
               </p>
             </div>
-            <div class="section-actions">
-              <button class="btn btn-secondary btn-sm" onclick="window.print()">
-                Print / Save PDF
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">Download Reports</div>
+              <span class="card-tag">GET /reports/json · /reports/csv</span>
+            </div>
+            <form id="report-form" class="filter-row">
+              <div class="form-group">
+                <label class="form-label" for="report-run-id">Run ID (optional, JSON only)</label>
+                <input type="text" class="form-input" id="report-run-id" placeholder="all runs" autocomplete="off">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="report-audit-tail">Audit events to include (1-200, JSON only)</label>
+                <input type="number" class="form-input" id="report-audit-tail" min="1" max="200" value="20">
+              </div>
+            </form>
+            <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="window.app.previewJsonReport()">Preview JSON</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="window.app.downloadReport('json')">
+                <span data-icon="download"></span> Download JSON
               </button>
-              <button class="btn btn-primary btn-sm" onclick="window.app.exportJson()">
-                <span data-icon="download"></span> Download Sanitized JSON
+              <button type="button" class="btn btn-primary btn-sm" onclick="window.app.downloadReport('csv')">
+                <span data-icon="download"></span> Download CSV
               </button>
             </div>
           </div>
 
           <div class="card">
             <div class="card-header">
-              <div class="card-title">Audit Package JSON Preview</div>
-              <span class="card-tag">PII Redacted (Fingerprinted)</span>
+              <div class="card-title">JSON Report Preview</div>
+              <span class="card-tag">from the server</span>
             </div>
-            <pre id="report-json-preview" style="background: #07090D; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 14px; font-family: var(--font-mono); font-size: 11px; color: var(--accent-cyan); overflow-x: auto; max-height: 480px;"></pre>
+            <pre id="report-json-preview" style="background: #07090D; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 14px; font-family: var(--font-mono); font-size: 11px; color: var(--accent-cyan); overflow-x: auto; max-height: 480px;">Click "Preview JSON" to load the report.</pre>
           </div>
         </section>
 
@@ -926,19 +1035,70 @@
         <section id="view-policy" class="view-section">
           <div class="section-header">
             <div>
-              <h1 class="section-title"><span data-icon="lock"></span> Security Policy Tunables (Admin Only)</h1>
+              <h1 class="section-title"><span data-icon="lock"></span> Security Policy &amp; Tunables</h1>
               <p class="section-subtitle">
-                Role-enforced configuration tunables. Modifications record a <code>CONFIG_CHANGED</code> audit event and bump config version.
+                Versioned server policy. Every change needs confirmation and a reason, creates a new version and is written to the audit log.
+              </p>
+            </div>
+          </div>
+
+          <div class="card" data-perm="policy.write">
+            <div class="card-header">
+              <div class="card-title">Active Policy <span id="policy-version-tag" class="hash-pill" style="margin-left: 8px;"></span></div>
+              <span class="card-tag">GET /policy · admin</span>
+            </div>
+            <div id="policy-meta" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 12px;"></div>
+            <form id="policy-form">
+              <div id="policy-tunables-container"></div>
+              <button type="submit" class="btn btn-primary btn-sm">Review &amp; apply changes…</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">Policy History</div>
+              <span class="card-tag">GET /policy/history</span>
+            </div>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Version</th><th>Applied</th><th>By</th><th>Changes (old → new)</th><th>Reason</th><th>config_hash</th></tr>
+                </thead>
+                <tbody id="policy-history-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= VIEW 12: USERS (ADMIN ONLY) ================= -->
+        <section id="view-users" class="view-section">
+          <div class="section-header">
+            <div>
+              <h1 class="section-title"><span data-icon="users"></span> User Management</h1>
+              <p class="section-subtitle">
+                Administrators change roles and deactivate accounts. The server refuses to remove the last active administrator.
               </p>
             </div>
           </div>
 
           <div class="card">
             <div class="card-header">
-              <div class="card-title">Tunables Configuration Allow-List</div>
-              <span class="card-tag">engine/policy.py</span>
+              <div class="card-title">Accounts</div>
+              <span class="card-tag">GET /users</span>
             </div>
-            <div id="policy-tunables-container"></div>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th>Last login</th><th>Actions</th></tr>
+                </thead>
+                <tbody id="users-table-body"></tbody>
+              </table>
+            </div>
+            <div class="pager">
+              <button type="button" class="btn btn-secondary btn-sm" id="users-prev">‹ Previous</button>
+              <span id="users-page-info"></span>
+              <button type="button" class="btn btn-secondary btn-sm" id="users-next">Next ›</button>
+            </div>
           </div>
         </section>
       </main>
@@ -1012,6 +1172,34 @@
         <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px;">
           <button type="button" class="btn btn-secondary btn-sm modal-close-btn">Cancel</button>
           <button type="submit" class="btn btn-danger btn-sm" id="confirm-submit">Confirm</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Dialog: typed confirmation for FR-6 deletion -->
+  <div class="modal-backdrop" id="modal-delete" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+    <div class="modal-card">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+        <h3 id="delete-title" style="font-size: 16px; font-weight: 700; color: #FCA5A5;">Permanently delete subject</h3>
+        <button type="button" class="btn btn-secondary btn-sm modal-close-btn" aria-label="Close">✕</button>
+      </div>
+      <form id="delete-form" novalidate>
+        <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 12px;">
+          This shreds every image and embedding of <strong id="delete-subject-label"></strong> and cannot be undone.
+        </p>
+        <div class="form-group">
+          <label class="form-label" for="delete-typed-code">Type the subject code <code id="delete-expected-code"></code> to confirm</label>
+          <input type="text" id="delete-typed-code" class="form-input" autocomplete="off" spellcheck="false" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="delete-reason">Reason (optional, max 200 characters, no personal data)</label>
+          <input type="text" id="delete-reason" class="form-input" maxlength="200">
+        </div>
+        <div id="delete-error" class="explain-box danger" role="alert" hidden></div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px;">
+          <button type="button" class="btn btn-secondary btn-sm modal-close-btn">Cancel</button>
+          <button type="submit" class="btn btn-danger btn-sm" id="delete-submit" disabled>Delete permanently</button>
         </div>
       </form>
     </div>
