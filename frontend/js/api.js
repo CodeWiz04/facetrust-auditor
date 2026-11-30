@@ -48,6 +48,90 @@ function readCookie(name) {
   return null;
 }
 
+function queryString(params) {
+  const clean = Object.fromEntries(
+    Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '')
+  );
+  const query = new URLSearchParams(clean).toString();
+  return query ? `?${query}` : '';
+}
+
+/*
+ * Run-detail endpoints store the evidence as { summary, decision, rules, ... }. These helpers
+ * only rename fields so a stored run renders exactly like a fresh POST result; they never
+ * compute a metric.
+ */
+function normalizeThresholdRun(d) {
+  const s = d?.summary || {};
+  const ops = d?.operating_points || {};
+  return {
+    run_id: d.run_id,
+    model_name: d.model_name,
+    model_version: d.model_version,
+    config_hash: d.config_hash,
+    created_at: d.created_at,
+    created_by: d.created_by,
+    status: s.status ?? d.decision?.status ?? null,
+    severity: s.severity ?? d.decision?.severity ?? null,
+    confidence: s.confidence ?? d.decision?.confidence ?? null,
+    rules_fired: s.rules_fired || d.decision?.rules_fired || [],
+    rules: d.rules || [],
+    reasons: d.decision?.reasons || [],
+    recommended_action: s.recommended_action ?? '',
+    policy_version: s.policy_version ?? null,
+    decision_id: s.decision_id ?? d.decision?.decision_id ?? null,
+    engine_version: s.engine_version ?? null,
+    target_far: s.target_far ?? null,
+    target_met: s.target_met ?? null,
+    target_band: s.target_band || [],
+    operating_threshold: s.operating_threshold ?? null,
+    active: ops.active || null,
+    recommended: ops.recommended || null,
+    eer: s.eer ?? null,
+    eer_threshold: s.eer_threshold ?? null,
+    total_genuine_pairs: s.total_genuine_pairs ?? null,
+    total_impostor_pairs: s.total_impostor_pairs ?? null,
+    subjects: s.subjects ?? null,
+    embeddings: s.embeddings ?? null,
+    impostor_sampled: s.impostor_sampled ?? false,
+    roc_curve: d.curve || []
+  };
+}
+
+function normalizeSubgroupRun(d) {
+  const s = d?.summary || {};
+  return {
+    run_id: d.run_id,
+    model_name: d.model_name,
+    model_version: d.model_version,
+    config_hash: d.config_hash,
+    created_at: d.created_at,
+    created_by: d.created_by,
+    status: s.status ?? d.decision?.status ?? null,
+    severity: s.severity ?? d.decision?.severity ?? null,
+    confidence: s.confidence ?? d.decision?.confidence ?? null,
+    rules_fired: s.rules_fired || d.decision?.rules_fired || [],
+    rules: d.rules || [],
+    reasons: d.decision?.reasons || [],
+    recommended_action: s.recommended_action ?? '',
+    policy_version: s.policy_version ?? null,
+    decision_id: s.decision_id ?? d.decision?.decision_id ?? null,
+    engine_version: s.engine_version ?? null,
+    operating_threshold: d.operating_threshold ?? s.operating_threshold ?? null,
+    threshold_source: s.threshold_source ?? null,
+    target_far: s.target_far ?? null,
+    min_group_n: s.min_group_n ?? null,
+    subgroups: d.subgroups || [],
+    frr_comparison: s.frr_comparison || null,
+    far_comparison: s.far_comparison || null,
+    max_frr_gap: s.max_frr_gap ?? null,
+    max_far_gap: s.max_far_gap ?? null,
+    eligible_groups: s.eligible_groups || [],
+    suppressed_groups: s.suppressed_groups ?? 0,
+    summary: typeof s.summary === 'string' ? s.summary : ''
+  };
+}
+
 class ApiClient {
   constructor() {
     this.baseUrl = APP_CONFIG.apiBase;
@@ -148,6 +232,8 @@ class ApiClient {
       throw new ApiError(0, 'NETWORK-UNREACHABLE', 'The FaceTrust backend is unreachable.');
     }
     this.setOnline(true);
+
+    if (resp.ok && opts.raw) return resp; // caller reads the body (file downloads)
 
     let data = null;
     if (resp.status !== 204) {
@@ -269,6 +355,77 @@ class ApiClient {
       `/dataset/subjects/${encodeURIComponent(subjectId)}/images/${encodeURIComponent(imageId)}/embed`,
       opts
     );
+  }
+
+  // --- Threshold tuning (FR-3) ---
+  async evaluateThreshold(body, opts = {}) {
+    return this.request('POST', '/threshold/evaluate', { json: body, ...opts });
+  }
+
+  async getThresholdPolicy(opts = {}) {
+    return this.request('GET', '/threshold/policy', opts);
+  }
+
+  /** body: { match_threshold?, target_far?, reason, confirm: true, expected_version } */
+  async updateThresholdPolicy(body, opts = {}) {
+    return this.request('PATCH', '/threshold/policy', { json: body, ...opts });
+  }
+
+  async listThresholdRuns(params = {}, opts = {}) {
+    return this.request('GET', `/threshold/runs${queryString(params)}`, opts);
+  }
+
+  /** GET /threshold/runs/{id}, reshaped to the POST /threshold/evaluate field names. */
+  async getThresholdRun(runId, opts = {}) {
+    const detail = await this.request('GET', `/threshold/runs/${encodeURIComponent(runId)}`, opts);
+    return normalizeThresholdRun(detail);
+  }
+
+  /** body: { reason, confirm: true, acknowledge_low_confidence, expected_version } */
+  async applyThresholdRun(runId, body, opts = {}) {
+    return this.request('POST', `/threshold/runs/${encodeURIComponent(runId)}/apply`, { json: body, ...opts });
+  }
+
+  // --- Subgroup metrics (FR-4) ---
+  async runSubgroupAudit(body, opts = {}) {
+    return this.request('POST', '/subgroups/audit', { json: body, ...opts });
+  }
+
+  async getSubgroupGroups(opts = {}) {
+    const data = await this.request('GET', '/subgroups/groups', opts);
+    return data?.items || [];
+  }
+
+  async listSubgroupRuns(params = {}, opts = {}) {
+    return this.request('GET', `/subgroups/runs${queryString(params)}`, opts);
+  }
+
+  /** GET /subgroups/runs/{id}, reshaped to the POST /subgroups/audit field names. */
+  async getSubgroupRun(runId, opts = {}) {
+    const detail = await this.request('GET', `/subgroups/runs/${encodeURIComponent(runId)}`, opts);
+    return normalizeSubgroupRun(detail);
+  }
+
+  // --- Exports: kind is 'threshold' or 'subgroups'; format 'json' | 'csv' ---
+  async downloadRunExport(kind, runId, format) {
+    const resp = await this.request(
+      'GET',
+      `/${kind}/runs/${encodeURIComponent(runId)}/export?format=${encodeURIComponent(format)}`,
+      { raw: true }
+    );
+    const blob = await resp.blob();
+    const disposition = resp.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="([^"]+)"/);
+    const filename = match ? match[1] : `${kind}-run-${runId}.${format}`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return filename;
   }
 
   // --- Liveness (FR-5) ---

@@ -243,28 +243,12 @@
           <div class="grid-2">
             <div class="card">
               <div class="card-header">
-                <div class="card-title"><span data-icon="sliders"></span> Operating Point Telemetry</div>
-                <span class="card-tag">FR-3</span>
+                <div class="card-title"><span data-icon="sliders"></span> Active Threshold Policy</div>
+                <span class="card-tag">GET /threshold/policy</span>
               </div>
-              <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 14px;">
-                Current decision boundary balance between False Accept Rate (FAR) and False Reject Rate (FRR).
-              </p>
-              <div style="background: var(--bg-surface-2); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 14px; margin-bottom: 12px;">
-                <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
-                  <span style="color: var(--text-secondary); font-size: 12px;">Active Matching Threshold (θ)</span>
-                  <strong style="color: var(--accent-amber); font-family: var(--font-mono);">0.50</strong>
-                </div>
-                <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
-                  <span style="color: var(--text-secondary); font-size: 12px;">Target False Accept Rate (FAR)</span>
-                  <strong style="color: var(--accent-crimson); font-family: var(--font-mono);">1.00% (High Security)</strong>
-                </div>
-                <div style="display: flex; justify-content: space-between;">
-                  <span style="color: var(--text-secondary); font-size: 12px;">Equal Error Rate (EER) Crossing</span>
-                  <strong style="color: var(--accent-emerald); font-family: var(--font-mono);">4.50% at θ = 0.50</strong>
-                </div>
-              </div>
-              <button class="btn btn-secondary btn-sm" onclick="window.app.switchView('threshold')">
-                Open Threshold Tuning Lab →
+              <div id="dash-policy-box" style="font-size: 12px; color: var(--text-secondary);">Loading…</div>
+              <button class="btn btn-secondary btn-sm" style="margin-top: 12px;" onclick="window.app.switchView('threshold')">
+                Open Threshold Tuning →
               </button>
             </div>
 
@@ -279,6 +263,74 @@
                   Inspect Cryptographic Hash Chain →
                 </button>
               </div>
+            </div>
+          </div>
+        
+          <div class="grid-2" style="margin-top: 20px;">
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">Latest Threshold Evaluation (FR-3)</div>
+                <span class="card-tag">GET /threshold/runs</span>
+              </div>
+              <div id="dash-latest-threshold" style="font-size: 12px; color: var(--text-secondary);">Loading…</div>
+            </div>
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">Latest Subgroup Audit (FR-4)</div>
+                <span class="card-tag">GET /subgroups/runs</span>
+              </div>
+              <div id="dash-latest-subgroup" style="font-size: 12px; color: var(--text-secondary);">Loading…</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">Evaluation History</div>
+              <span class="card-tag">Server-side filters</span>
+            </div>
+            <form id="dash-history-filters" class="filter-row">
+              <div class="form-group">
+                <label class="form-label" for="dash-filter-type">Type</label>
+                <select class="form-select" id="dash-filter-type">
+                  <option value="">All</option>
+                  <option value="threshold">Threshold (FR-3)</option>
+                  <option value="subgroups">Subgroup audit (FR-4)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="dash-filter-status">Status</label>
+                <select class="form-select" id="dash-filter-status">
+                  <option value="">All</option>
+                  <option value="completed">completed</option>
+                  <option value="flagged">flagged</option>
+                  <option value="rejected">rejected</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="dash-filter-model">Model name</label>
+                <input type="text" class="form-input" id="dash-filter-model" placeholder="e.g. dlib-resnet-128d"
+                       pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}">
+              </div>
+              <div class="form-group" style="align-self: flex-end;">
+                <button type="submit" class="btn btn-secondary btn-sm">Apply filters</button>
+              </div>
+            </form>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>When</th>
+                    <th>Type</th>
+                    <th>Model</th>
+                    <th>Status</th>
+                    <th>Severity</th>
+                    <th>Policy</th>
+                    <th>Rules fired</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="dash-history-body"></tbody>
+              </table>
             </div>
           </div>
         </section>
@@ -401,55 +453,143 @@
             <div>
               <h1 class="section-title"><span data-icon="sliders"></span> Matching Threshold Tuning & Curves (FR-3)</h1>
               <p class="section-subtitle">
-                Interactive security vs usability trade-off modeling: False Accept Rate (FAR) vs False Reject Rate (FRR).
+                Genuine vs impostor scoring on consented embeddings. Every number below comes from the API.
               </p>
             </div>
           </div>
 
-          <div class="card">
-            <div class="card-header">
-              <div class="card-title">Operating Threshold Slider</div>
-              <span class="card-tag">Dynamic θ Control</span>
-            </div>
-            <div class="slider-control">
-              <div class="slider-header">
-                <span>Decision Boundary Threshold (θ):</span>
-                <span class="slider-val" id="threshold-val-display">0.50</span>
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">Active Policy</div>
+                <span class="card-tag" id="thr-policy-version">-</span>
               </div>
-              <input type="range" id="threshold-slider" min="0.0" max="1.0" step="0.01" value="0.50">
-              <div style="display: flex; justify-content: space-between; font-size: 11px; color: var(--text-tertiary); margin-top: 4px;">
-                <span>0.0 (High False Accept / Low Security)</span>
-                <span>0.50 (Balanced EER)</span>
-                <span>1.0 (High False Reject / High Security)</span>
+              <div id="thr-policy-box" style="font-size: 12px; color: var(--text-secondary);">Loading…</div>
+              <button type="button" class="btn btn-secondary btn-sm" data-perm="policy.write" style="margin-top: 12px;"
+                      onclick="window.app.openPolicyChangeDialog()">Change threshold policy…</button>
+            </div>
+
+            <div class="card" data-perm="evaluation.run">
+              <div class="card-header">
+                <div class="card-title">Run Threshold Evaluation</div>
+                <span class="card-tag">POST /threshold/evaluate</span>
+              </div>
+              <form id="thr-eval-form" class="filter-row">
+                <div class="form-group">
+                  <label class="form-label" for="thr-model-name">Model name</label>
+                  <input type="text" class="form-input" id="thr-model-name" value="dlib-resnet-128d" required
+                         pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="thr-model-version">Model version (optional)</label>
+                  <input type="text" class="form-input" id="thr-model-version" placeholder="auto">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="thr-steps">Curve steps</label>
+                  <input type="number" class="form-input" id="thr-steps" value="50" min="10" max="500" step="1">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="thr-target-far">Target FAR (optional)</label>
+                  <input type="number" class="form-input" id="thr-target-far" min="0.0001" max="0.5" step="0.0001" placeholder="policy">
+                </div>
+                <div class="form-group" style="align-self: flex-end;">
+                  <button type="submit" class="btn btn-primary btn-sm" id="thr-run-btn">Run evaluation</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <div id="thr-error-box" class="explain-box danger" role="alert" hidden></div>
+
+          <div id="thr-result" hidden>
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">Result <span id="thr-result-id" class="hash-pill" style="margin-left: 8px;"></span></div>
+                <div class="section-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="window.app.exportRun('threshold', 'json')">Export JSON</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="window.app.exportRun('threshold', 'csv')">Export CSV</button>
+                  <button type="button" class="btn btn-primary btn-sm" data-perm="policy.write" onclick="window.app.openApplyRunDialog()">Apply recommendation…</button>
+                </div>
+              </div>
+              <div class="table-container" style="margin-bottom: 14px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Operating point</th>
+                      <th>Threshold</th>
+                      <th>FAR (95% CI)</th>
+                      <th>FRR (95% CI)</th>
+                      <th>False accepts / impostor pairs</th>
+                      <th>False rejects / genuine pairs</th>
+                    </tr>
+                  </thead>
+                  <tbody id="thr-ops-body"></tbody>
+                </table>
+              </div>
+              <div id="thr-ops-meta" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 14px;"></div>
+              <div id="thr-decision"></div>
+            </div>
+
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-header">
+                  <div class="card-title">FAR / FRR vs Threshold</div>
+                  <span class="card-tag">roc_curve</span>
+                </div>
+                <div class="chart-box"><canvas id="threshold-roc-canvas" height="240"></canvas></div>
+              </div>
+              <div class="card">
+                <div class="card-header">
+                  <div class="card-title">DET Curve (FRR vs FAR)</div>
+                  <span class="card-tag">roc_curve</span>
+                </div>
+                <div class="chart-box"><canvas id="threshold-det-canvas" height="240"></canvas></div>
               </div>
             </div>
           </div>
 
-          <div class="grid-3" style="margin-bottom: 20px;">
-            <div class="stat-card">
-              <div class="stat-label">False Accept Rate (FAR)</div>
-              <div class="stat-value" id="thresh-far-val" style="color: var(--accent-crimson);">1.00%</div>
-              <div class="stat-meta">Imposter accepted as genuine</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-label">False Reject Rate (FRR)</div>
-              <div class="stat-value" id="thresh-frr-val" style="color: var(--accent-cyan);">4.80%</div>
-              <div class="stat-meta">Genuine subject rejected</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-label">Equal Error Rate (EER)</div>
-              <div class="stat-value" id="thresh-eer-val" style="color: var(--accent-emerald);">4.50% (θ=0.50)</div>
-              <div class="stat-meta">Optimal operating crossover</div>
-            </div>
-          </div>
-
           <div class="card">
             <div class="card-header">
-              <div class="card-title">ROC & DET Operating Characteristics Curve</div>
-              <span class="card-tag">Interactive Canvas Chart</span>
+              <div class="card-title">Threshold Run History</div>
+              <span class="card-tag">GET /threshold/runs</span>
             </div>
-            <div class="chart-box">
-              <canvas id="threshold-roc-canvas" height="230"></canvas>
+            <form id="thr-history-filters" class="filter-row">
+              <div class="form-group">
+                <label class="form-label" for="thr-filter-status">Status</label>
+                <select class="form-select" id="thr-filter-status">
+                  <option value="">All</option>
+                  <option value="completed">completed</option>
+                  <option value="flagged">flagged</option>
+                  <option value="rejected">rejected</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="thr-filter-model">Model name</label>
+                <input type="text" class="form-input" id="thr-filter-model" pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}">
+              </div>
+              <div class="form-group" style="align-self: flex-end;">
+                <button type="submit" class="btn btn-secondary btn-sm">Apply filters</button>
+              </div>
+            </form>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>When</th>
+                    <th>Model</th>
+                    <th>Status</th>
+                    <th>Policy</th>
+                    <th>Active θ</th>
+                    <th>Recommended θ</th>
+                    <th>FAR @ active</th>
+                    <th>FRR @ active</th>
+                    <th>EER</th>
+                    <th>Rules fired</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="thr-history-body"></tbody>
+              </table>
             </div>
           </div>
         </section>
@@ -460,40 +600,137 @@
             <div>
               <h1 class="section-title"><span data-icon="users"></span> Demographic Performance & Bias Auditing (FR-4)</h1>
               <p class="section-subtitle">
-                Systematic bias evaluation across Gender, Age brackets, Fitzpatrick skin tones, and Lighting environments.
+                Per-group FRR/FAR with 95% intervals. Disparity is only "confirmed" when the server finds the intervals do not overlap.
               </p>
             </div>
           </div>
 
-          <div class="grid-3" style="margin-bottom: 20px;">
-            <div class="stat-card">
-              <div class="stat-label">Demographic Disparity Ratio</div>
-              <div class="stat-value" id="subgroup-disparity-ratio" style="color: var(--accent-amber);">1.42x</div>
-              <div class="stat-meta">Ratio between highest and lowest subgroup FNR</div>
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">Consented Groups</div>
+                <span class="card-tag">GET /subgroups/groups</span>
+              </div>
+              <div class="table-container">
+                <table class="data-table">
+                  <thead><tr><th>Group</th><th>Subjects with embeddings</th></tr></thead>
+                  <tbody id="sg-groups-body"></tbody>
+                </table>
+              </div>
             </div>
-            <div class="stat-card">
-              <div class="stat-label">Max Subgroup Error (FNR)</div>
-              <div class="stat-value" id="subgroup-max-fnr" style="color: var(--accent-crimson);">7.2%</div>
-              <div class="stat-meta">Female (50+, Dark skin tone)</div>
+
+            <div class="card" data-perm="evaluation.run">
+              <div class="card-header">
+                <div class="card-title">Run Subgroup Audit</div>
+                <span class="card-tag">POST /subgroups/audit</span>
+              </div>
+              <form id="sg-audit-form" class="filter-row">
+                <div class="form-group">
+                  <label class="form-label" for="sg-model-name">Model name</label>
+                  <input type="text" class="form-input" id="sg-model-name" value="dlib-resnet-128d" required
+                         pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="sg-model-version">Model version (optional)</label>
+                  <input type="text" class="form-input" id="sg-model-version" placeholder="auto">
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="sg-threshold">Threshold (optional)</label>
+                  <input type="number" class="form-input" id="sg-threshold" min="0" max="1" step="0.0001" placeholder="active policy">
+                </div>
+                <div class="form-group" style="align-self: flex-end;">
+                  <button type="submit" class="btn btn-primary btn-sm" id="sg-run-btn">Run audit</button>
+                </div>
+              </form>
             </div>
-            <div class="stat-card">
-              <div class="stat-label">Min Subgroup Error (FNR)</div>
-              <div class="stat-value" id="subgroup-min-fnr" style="color: var(--accent-emerald);">3.8%</div>
-              <div class="stat-meta">Male (18-29, Light skin tone)</div>
+          </div>
+
+          <div id="sg-error-box" class="explain-box danger" role="alert" hidden></div>
+
+          <div id="sg-result" hidden>
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">Result <span id="sg-result-id" class="hash-pill" style="margin-left: 8px;"></span></div>
+                <div class="section-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="window.app.exportRun('subgroups', 'json')">Export JSON</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="window.app.exportRun('subgroups', 'csv')">Export CSV</button>
+                </div>
+              </div>
+              <div id="sg-summary" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 12px;"></div>
+              <div class="grid-2" style="margin-bottom: 12px;">
+                <div id="sg-confirmed-box" class="explain-box"></div>
+                <div id="sg-unconfirmed-box" class="explain-box"></div>
+              </div>
+              <div class="table-container" style="margin-bottom: 14px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Comparison</th><th>Best group</th><th>Worst group</th><th>Gap</th>
+                      <th>Tolerance</th><th>Ratio</th><th>95% intervals overlap?</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sg-comparisons-body"></tbody>
+                </table>
+              </div>
+              <div id="sg-decision"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">Per-Group Error Rates</div>
+                <span class="card-tag">subgroups</span>
+              </div>
+              <div class="chart-box" style="margin-bottom: 14px;">
+                <canvas id="subgroup-chart-canvas" height="240"></canvas>
+              </div>
+              <div class="table-container">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Group</th><th>Status</th><th>Subjects</th><th>Genuine / impostor pairs</th>
+                      <th>FRR (95% CI)</th><th>FAR same-group (95% CI)</th><th>FAR cross-group</th>
+                      <th>Threshold for target FAR</th><th>Note</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sg-groups-metrics-body"></tbody>
+                </table>
+              </div>
             </div>
           </div>
 
           <div class="card">
             <div class="card-header">
-              <div class="card-title">False Non-Match Rate (FNR) by Demographic Subgroup</div>
-              <span class="card-tag">Disparity Comparison</span>
+              <div class="card-title">Subgroup Audit History</div>
+              <span class="card-tag">GET /subgroups/runs</span>
             </div>
-            <div class="chart-box" style="margin-bottom: 14px;">
-              <canvas id="subgroup-chart-canvas" height="240"></canvas>
-            </div>
-            <div class="explain-box">
-              <strong>Demographic Parity Guideline:</strong> Subgroup disparity ratio is currently <strong>1.42x</strong> (below 1.8x critical bias threshold).
-              Notice the <strong>N &lt; 30 sample size warning</strong> highlighted in amber for underrepresented groups as required by system configuration (<code>min_group_n = 30</code>).
+            <form id="sg-history-filters" class="filter-row">
+              <div class="form-group">
+                <label class="form-label" for="sg-filter-status">Status</label>
+                <select class="form-select" id="sg-filter-status">
+                  <option value="">All</option>
+                  <option value="completed">completed</option>
+                  <option value="flagged">flagged</option>
+                  <option value="rejected">rejected</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="sg-filter-model">Model name</label>
+                <input type="text" class="form-input" id="sg-filter-model" pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}">
+              </div>
+              <div class="form-group" style="align-self: flex-end;">
+                <button type="submit" class="btn btn-secondary btn-sm">Apply filters</button>
+              </div>
+            </form>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>When</th><th>Model</th><th>Status</th><th>Policy</th><th>Threshold</th>
+                    <th>Max FRR gap</th><th>Max FAR gap</th><th>Groups</th><th>Rules fired</th><th></th>
+                  </tr>
+                </thead>
+                <tbody id="sg-history-body"></tbody>
+              </table>
             </div>
           </div>
         </section>
@@ -744,6 +981,39 @@
           Sign Consent & Register
         </button>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal Dialog: High-impact action confirmation (confirm: true + reason) -->
+  <div class="modal-backdrop" id="modal-confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-card">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+        <h3 id="confirm-title" style="font-size: 16px; font-weight: 700; color: #F1F5F9;"></h3>
+        <button type="button" class="btn btn-secondary btn-sm modal-close-btn" aria-label="Close">✕</button>
+      </div>
+      <form id="confirm-form" novalidate>
+        <div id="confirm-body" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 12px;"></div>
+        <div id="confirm-fields"></div>
+        <div class="form-group">
+          <label class="form-label" for="confirm-reason">Reason (required, 5-500 characters, recorded in the audit log)</label>
+          <input type="text" id="confirm-reason" class="form-input" minlength="5" maxlength="500" required>
+        </div>
+        <div class="form-group" id="confirm-extra-group" hidden>
+          <label style="display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--text-secondary);">
+            <input type="checkbox" id="confirm-extra"> <span id="confirm-extra-label"></span>
+          </label>
+        </div>
+        <div class="form-group">
+          <label style="display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--text-primary);">
+            <input type="checkbox" id="confirm-check" required> <span>I confirm this high-impact change.</span>
+          </label>
+        </div>
+        <div id="confirm-error" class="explain-box danger" role="alert" hidden></div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px;">
+          <button type="button" class="btn btn-secondary btn-sm modal-close-btn">Cancel</button>
+          <button type="submit" class="btn btn-danger btn-sm" id="confirm-submit">Confirm</button>
+        </div>
+      </form>
     </div>
   </div>
 

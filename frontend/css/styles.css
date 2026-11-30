@@ -904,3 +904,26 @@ canvas {
 }
 .toast.error { border-left-color: var(--accent-crimson); }
 .toast.success { border-left-color: var(--accent-emerald); }
+
+/* ===== Results, filters, history (P1-4 item 5) ===== */
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+.filter-row .form-group { margin-bottom: 0; min-width: 150px; flex: 1 1 150px; }
+.decision-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  font-size: 12px;
+  margin: 10px 0;
+}
+.decision-grid dt { color: var(--text-tertiary); font-family: var(--font-mono); font-size: 11px; }
+.decision-grid dd { margin: 0; color: var(--text-primary); word-break: break-all; }
+.rule-list { list-style: none; padding: 0; margin: 6px 0 0; }
+.rule-list li { font-size: 12px; color: #CBD5E1; margin-bottom: 6px; }
+.reason-list { padding-left: 18px; margin: 6px 0 0; font-size: 12px; color: #94A3B8; }
+.history-detail-row td { background: var(--bg-canvas); }
