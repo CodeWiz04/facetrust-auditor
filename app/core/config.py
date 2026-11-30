@@ -9,13 +9,13 @@ See `.env.example` for every supported setting.
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The placeholder shipped in .env.example. It must never be used in production.
-INSECURE_DEFAULT_SECRET = (
+INSECURE_DEFAULT_SECRET: Final[str] = (
     "change-this-in-production-to-a-secure-random-32-byte-hex-string"
 )
 
@@ -27,7 +27,6 @@ PUBLISHED_EXAMPLE_KEYS: frozenset[str] = frozenset(
         "cR9q82ftW2RUlofawQkkJXkRwhf1_dGhJ0y5l10Q41I=",
     }
 )
-
 
 class Settings(BaseSettings):
     """Typed, validated application settings."""
