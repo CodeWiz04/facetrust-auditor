@@ -100,16 +100,19 @@ def upload_image(client: httpx.Client, csrf: str, code: str, path: Path) -> bool
     if resp.status_code != 201:
         print(f"{label}: REJECTED {_error_code(resp)}")
         return False
-    image_id = resp.json()["id"]
+    body = resp.json()
+    image_id = body["id"]
     # The upload already stored an embedding; /embed returns its model metadata.
-    emb = client.post(f"/api/v1/dataset/subjects/{code}/images/{image_id}/embed",
+    # This route only accepts the subject's internal UUID, not its code.
+    emb = client.post(f"/api/v1/dataset/subjects/{body['subject_id']}/images/{image_id}/embed",
                       headers={"X-CSRF-Token": csrf})
     if emb.status_code == 200:
         meta = emb.json()
         print(f"{label}: stored image_id={image_id} "
               f"embedding={meta['model_name']} {meta['model_version']} dim={meta['vector_dim']}")
     else:
-        print(f"{label}: stored image_id={image_id} embedding=ERROR {_error_code(emb)}")
+        print(f"{label}: stored image_id={image_id} "
+              f"(embedding metadata unavailable: {_error_code(emb)})")
     return True
 
 
