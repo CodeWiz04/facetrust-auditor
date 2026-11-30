@@ -19,7 +19,13 @@ import {
 import { EVALUATION_TESTS } from './evaluations.js';
 import { Icons } from './icons.js';
 import { downloadCsvEvaluation, downloadJsonReport, generateSanitizedAuditPackage } from './reports.js';
-import { getBenchmarkBiasDataset, SAMPLE_SUBJECTS, SPOOF_TEST_SCENARIOS } from './samples.js';
+import { getBenchmarkBiasDataset, SPOOF_TEST_SCENARIOS } from './samples.js';
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
 
 class AppController {
   constructor() {
@@ -39,20 +45,177 @@ class AppController {
   async init() {
     this.injectIcons();
     this.bindEvents();
-    this.bindRoleControls();
-    
+    this.bindAuthUI();
+
     // Compute initial config hash
     this.currentConfigHash = await computeConfigHash(this.activeConfig);
-    
+
     // Subscribe to API store updates
     api.subscribe(() => this.updateTelemetryAndState());
-    
-    // Initial Render
+    api.on('unauthorized', () => this.showAuthView('Your session has ended. Please sign in again.'));
+    api.on('toast', ({ kind, text }) => this.showToast(text, kind));
+    api.on('connectivity', online => this.setOfflineBanner(!online));
+
+    await this.bootstrapSession();
+  }
+
+  // --- Session bootstrap: GET /auth/me -> 200 app, 401 login, network error -> banner ---
+  async bootstrapSession() {
+    try {
+      await api.me();
+      await this.enterApp();
+    } catch (e) {
+      if (e.code === 'NETWORK-UNREACHABLE') {
+        this.showAuthView();
+      } else if (e.status === 401) {
+        this.showAuthView();
+      } else {
+        this.showAuthView(`${e.code}: ${e.message}`);
+      }
+    }
+  }
+
+  async enterApp() {
+    document.getElementById('auth-view').hidden = true;
+    document.getElementById('app-shell').hidden = false;
+    this.renderUserHeader();
+    this.updateRolePermissionsUI();
+    try {
+      await api.refreshSubjects();
+    } catch {
+      // error toast / banner / login view already handled by the API client
+    }
+    if (!api.currentUser) return; // a 401 during refresh already switched to login
     this.switchView("dashboard");
     this.updateTelemetryAndState();
-    
-    // Pre-run evaluations to populate test results
-    this.runAllEvaluations();
+  }
+
+  showAuthView(message = '') {
+    document.getElementById('app-shell').hidden = true;
+    document.getElementById('auth-view').hidden = false;
+    document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('active'));
+    this.setAuthError(message);
+    const pw = document.getElementById('auth-password');
+    if (pw) pw.value = '';
+    document.getElementById('auth-email')?.focus();
+  }
+
+  setAuthError(message) {
+    const box = document.getElementById('auth-error');
+    if (!box) return;
+    box.textContent = message || '';
+    box.hidden = !message;
+  }
+
+  setAuthMode(mode) {
+    this.authMode = mode;
+    const isLogin = mode === 'login';
+    const loginTab = document.getElementById('auth-tab-login');
+    const registerTab = document.getElementById('auth-tab-register');
+    loginTab.classList.toggle('active', isLogin);
+    registerTab.classList.toggle('active', !isLogin);
+    loginTab.setAttribute('aria-selected', String(isLogin));
+    registerTab.setAttribute('aria-selected', String(!isLogin));
+    document.getElementById('auth-submit-btn').textContent = isLogin ? 'Sign in' : 'Create account';
+    document.getElementById('auth-password').setAttribute('autocomplete', isLogin ? 'current-password' : 'new-password');
+    document.getElementById('auth-password-hint').hidden = isLogin;
+    this.setAuthError('');
+  }
+
+  bindAuthUI() {
+    this.authMode = 'login';
+    document.getElementById('auth-tab-login')?.addEventListener('click', () => this.setAuthMode('login'));
+    document.getElementById('auth-tab-register')?.addEventListener('click', () => this.setAuthMode('register'));
+    document.getElementById('auth-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.submitAuthForm();
+    });
+    document.getElementById('logout-btn')?.addEventListener('click', () => this.logout());
+    document.getElementById('offline-retry-btn')?.addEventListener('click', () => this.retryConnection());
+    const baseEl = document.getElementById('offline-api-base');
+    if (baseEl) baseEl.textContent = APP_CONFIG.apiBase;
+  }
+
+  async submitAuthForm() {
+    const email = document.getElementById('auth-email').value.trim();
+    const password = document.getElementById('auth-password').value;
+    const submitBtn = document.getElementById('auth-submit-btn');
+    if (!email || !password) {
+      this.setAuthError('Enter your email and password.');
+      return;
+    }
+    this.setAuthError('');
+    submitBtn.disabled = true;
+    try {
+      if (this.authMode === 'register') {
+        await api.register(email, password);
+        this.showToast('Account created. Signing you in…', 'success');
+      }
+      await api.login(email, password);
+      document.getElementById('auth-password').value = '';
+      await this.enterApp();
+    } catch (e) {
+      if (e.code === 'NETWORK-UNREACHABLE') {
+        this.setAuthError('The backend is unreachable. Check that the API is running and try again.');
+      } else if (e.status === 429) {
+        this.setAuthError('Too many requests, wait a minute and try again.');
+      } else {
+        this.setAuthError(`${e.code}: ${e.message}`);
+      }
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  async logout() {
+    try {
+      await api.logout();
+    } catch {
+      // Session is cleared locally either way.
+    }
+    this.evaluationResults = [];
+    this.setAuthMode('login');
+    this.showAuthView();
+    this.showToast('Signed out.', 'success');
+  }
+
+  async retryConnection() {
+    if (api.currentUser) {
+      try {
+        await api.me();
+        await api.refreshSubjects();
+        this.switchView(this.activeView);
+      } catch { /* handled by API client */ }
+    } else {
+      await this.bootstrapSession();
+    }
+  }
+
+  setOfflineBanner(show) {
+    const banner = document.getElementById('backend-offline-banner');
+    if (banner) banner.hidden = !show;
+  }
+
+  showToast(text, kind = 'info') {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+    const el = document.createElement('div');
+    el.className = `toast ${kind}`;
+    el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+    el.textContent = text;
+    container.appendChild(el);
+    setTimeout(() => el.remove(), 6000);
+  }
+
+  renderUserHeader() {
+    const user = api.currentUser;
+    const emailEl = document.getElementById('header-user-email');
+    const roleEl = document.getElementById('header-user-role');
+    if (emailEl) emailEl.textContent = user?.email || '';
+    if (roleEl) {
+      roleEl.textContent = user?.role || '';
+      roleEl.className = `role-btn active ${user?.role || ''}`;
+    }
   }
 
   injectIcons() {
@@ -114,31 +277,20 @@ class AppController {
     }
   }
 
-  bindRoleControls() {
-    document.querySelectorAll('.role-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const role = btn.getAttribute('data-role');
-        api.setRole(role);
-        document.querySelectorAll('.role-btn').forEach(b => b.classList.remove('active', 'admin', 'analyst', 'viewer'));
-        btn.classList.add('active', role);
-        this.updateRolePermissionsUI();
-      });
-    });
-  }
-
+  // Hide controls the server-provided role may not use (task file 0.2 role matrix).
   updateRolePermissionsUI() {
-    const role = api.currentUser?.role || "analyst";
+    document.querySelectorAll('[data-perm]').forEach(el => {
+      el.classList.toggle('perm-hidden', !api.can(el.getAttribute('data-perm')));
+    });
     const restrictedBadge = document.getElementById('restricted-view-banner');
     if (restrictedBadge) {
-      if (role === "viewer") {
-        restrictedBadge.style.display = "block";
-      } else {
-        restrictedBadge.style.display = "none";
-      }
+      restrictedBadge.style.display = api.currentUser?.role === APP_CONFIG.roles.AUDITOR ? "block" : "none";
     }
   }
 
   switchView(viewId) {
+    const navItem = document.querySelector(`.nav-item[data-view="${viewId}"]`);
+    if (navItem?.classList.contains('perm-hidden')) viewId = "dashboard";
     this.activeView = viewId;
     document.querySelectorAll('.nav-item').forEach(el => {
       el.classList.toggle('active', el.getAttribute('data-view') === viewId);
@@ -168,9 +320,9 @@ class AppController {
     const backendStatusEl = document.getElementById('backend-status-pill');
     if (backendStatusEl) {
       if (api.isBackendOnline) {
-        backendStatusEl.innerHTML = `<span class="status-dot active"></span> Backend API: Online (Port 8000)`;
+        backendStatusEl.innerHTML = `<span class="status-dot active"></span> Backend API: Online`;
       } else {
-        backendStatusEl.innerHTML = `<span class="status-dot warning"></span> Security Engine: Active (Lab Mode)`;
+        backendStatusEl.innerHTML = `<span class="status-dot danger"></span> Backend API: Unreachable`;
       }
     }
 
@@ -238,21 +390,30 @@ class AppController {
     const tbody = document.getElementById('dataset-table-body');
     if (!tbody) return;
 
+    if (api.localSubjects.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:#64748B;">
+        ${api.isBackendOnline === false ? 'Backend unreachable - no data.' : 'No subjects registered yet.'}
+      </td></tr>`;
+      return;
+    }
+    const canWrite = api.can('subject.write');
     tbody.innerHTML = api.localSubjects.map(s => `
       <tr>
-        <td><span class="hash-pill">${s.subject_code}</span></td>
+        <td><span class="hash-pill">${escapeHtml(s.subject_code)}</span></td>
         <td>
           <span class="badge ${s.consent_status === 'granted' ? 'badge-success' : 'badge-danger'}">
-            ${s.consent_status.toUpperCase()}
+            ${escapeHtml(String(s.consent_status).toUpperCase())}
           </span>
         </td>
-        <td style="font-family:var(--font-mono);">${s.consent_date}</td>
-        <td><span class="badge badge-neutral">${s.purpose}</span></td>
-        <td>${s.group_label || s.group}</td>
+        <td style="font-family:var(--font-mono);">${escapeHtml(s.consent_date)}</td>
+        <td><span class="badge badge-neutral">${escapeHtml(s.purpose)}</span></td>
+        <td>${escapeHtml(s.group_label || s.group)}</td>
         <td>
-          ${s.consent_status === 'granted'
-            ? `<button class="btn btn-danger btn-sm" onclick="window.app.triggerWithdrawConsent('${s.id}')">Withdraw</button>`
-            : `<span style="font-size:11px; color:#64748B;">Tombstoned</span>`
+          ${s.consent_status !== 'granted'
+            ? `<span style="font-size:11px; color:#64748B;">Withdrawn</span>`
+            : canWrite
+              ? `<button class="btn btn-danger btn-sm" data-subject-id="${escapeHtml(s.id)}" onclick="window.app.triggerWithdrawConsent(this.dataset.subjectId)">Withdraw</button>`
+              : `<span style="font-size:11px; color:#64748B;">Read-only</span>`
           }
         </td>
       </tr>
@@ -371,13 +532,17 @@ class AppController {
     if (select) {
       select.innerHTML = api.localSubjects
         .filter(s => s.consent_status === 'granted')
-        .map(s => `<option value="${s.id}">${s.subject_code} (${s.group})</option>`)
+        .map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.subject_code)} (${escapeHtml(s.group)})</option>`)
         .join('');
     }
   }
 
   // --- View 8: Evaluation Suite (T1-T6, T-final) ---
   async runAllEvaluations() {
+    if (!api.can('evaluation.run')) {
+      this.showToast('Not permitted.', 'error');
+      return;
+    }
     const container = document.getElementById('evaluation-results-list');
     if (container) {
       container.innerHTML = `<div style="padding:20px; text-align:center; color:#94A3B8;">Executing test fixtures...</div>`;
@@ -385,8 +550,18 @@ class AppController {
 
     const results = [];
     for (const test of EVALUATION_TESTS) {
-      const res = await test.run();
-      results.push(res);
+      try {
+        results.push(await test.run());
+      } catch (e) {
+        results.push({
+          id: test.id,
+          name: test.name,
+          expected: test.description,
+          actual: `Error: ${e?.code ? `${e.code}: ${e.message}` : 'test could not complete'}`,
+          evidence: { error_code: e?.code ?? null },
+          passed: false
+        });
+      }
     }
     this.evaluationResults = results;
     this.renderEvaluationView();
@@ -480,6 +655,7 @@ class AppController {
     if (!container) return;
 
     const keys = Object.keys(APP_CONFIG.tunableRanges);
+    const canEditPolicy = api.can('policy.write');
     container.innerHTML = keys.map(k => {
       const meta = APP_CONFIG.tunableRanges[k];
       let currentVal;
@@ -500,7 +676,7 @@ class AppController {
           <div style="display:flex; align-items:center; gap:12px;">
             <input type="number" step="${meta.step}" min="${meta.min}" max="${meta.max}" value="${currentVal}"
               id="input-tunable-${k.replace('.', '-')}" class="form-input" style="max-width:140px; font-family:var(--font-mono);">
-            <button class="btn btn-secondary btn-sm" onclick="window.app.applyTunable('${k}')">Save Tunable</button>
+            <button class="btn btn-secondary btn-sm" onclick="window.app.applyTunable('${k}')" ${canEditPolicy ? '' : 'disabled title="Admin only"'}>Save Tunable</button>
           </div>
         </div>
       `;
@@ -508,8 +684,8 @@ class AppController {
   }
 
   async applyTunable(key) {
-    if (api.currentUser?.role !== "admin") {
-      alert("UNAUTHORIZED: Only Administrator role can modify security tunables and thresholds.");
+    if (!api.can('policy.write')) {
+      this.showToast('Not permitted.', 'error');
       return;
     }
 
@@ -564,13 +740,17 @@ class AppController {
       return;
     }
 
-    await api.createSubject({
-      subject_code: code,
-      consent_given: true,
-      consent_date: date,
-      purpose,
-      group
-    });
+    try {
+      await api.createSubject({
+        subject_code: code,
+        consent_given: true,
+        consent_date: date,
+        purpose,
+        group
+      });
+    } catch {
+      return; // error toast already shown; keep the dialog open
+    }
 
     document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('active'));
     this.renderDatasetView();
@@ -580,8 +760,15 @@ class AppController {
     if (!confirm("Confirm Privacy-Preserving Deletion (FR-6)?\nBiometric embeddings and images will be irreversibly zeroized, and a tombstone record will be appended to the tamper-evident audit log.")) {
       return;
     }
-    await api.withdrawConsent(subjectId);
+    if (!subjectId) return;
+    try {
+      await api.withdrawConsent(subjectId);
+      this.showToast('Consent withdrawn.', 'success');
+    } catch {
+      return; // error toast already shown
+    }
     this.renderDatasetView();
+    this.renderDeletionView();
   }
 
   async handleFileSelect(event) {

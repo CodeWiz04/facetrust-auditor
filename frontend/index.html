@@ -7,7 +7,49 @@
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
-  <div class="app-container">
+  <!-- Backend unreachable banner (shown by app.js on network failure) -->
+  <div id="backend-offline-banner" class="offline-banner" role="alert" hidden>
+    <strong>Backend unreachable.</strong>
+    <span>The FaceTrust API at <code id="offline-api-base"></code> did not respond. No data is shown until it is back.</span>
+    <button type="button" class="btn btn-secondary btn-sm" id="offline-retry-btn">Retry</button>
+  </div>
+
+  <!-- Toast notifications -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
+
+  <!-- Login / Register view (shown when there is no valid session) -->
+  <section id="auth-view" class="auth-view" hidden>
+    <div class="auth-card card">
+      <div class="brand-section" style="margin-bottom: 18px;">
+        <div class="brand-icon-wrapper" data-icon="shield"></div>
+        <div>
+          <div class="brand-title">FaceTrust Auditor</div>
+          <div style="font-size: 11px; color: var(--text-tertiary); font-family: var(--font-mono);">Sign in to continue</div>
+        </div>
+      </div>
+
+      <div class="auth-tabs" role="tablist">
+        <button type="button" class="role-btn active" id="auth-tab-login" role="tab" aria-selected="true">Sign in</button>
+        <button type="button" class="role-btn" id="auth-tab-register" role="tab" aria-selected="false">Create account</button>
+      </div>
+
+      <form id="auth-form" novalidate>
+        <div class="form-group">
+          <label class="form-label" for="auth-email">Email</label>
+          <input type="email" id="auth-email" class="form-input" autocomplete="username" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="auth-password">Password</label>
+          <input type="password" id="auth-password" class="form-input" autocomplete="current-password" required>
+          <div class="form-hint" id="auth-password-hint" hidden>At least 12 characters.</div>
+        </div>
+        <div id="auth-error" class="explain-box danger" role="alert" hidden></div>
+        <button type="submit" class="btn btn-primary" id="auth-submit-btn" style="width: 100%; justify-content: center; margin-top: 12px;">Sign in</button>
+      </form>
+    </div>
+  </section>
+
+  <div class="app-container" id="app-shell" hidden>
     <!-- Top Telemetry Header -->
     <header class="telemetry-header">
       <div class="brand-section">
@@ -37,12 +79,12 @@
       </div>
 
       <div style="display: flex; align-items: center; gap: 12px;">
-        <div class="role-badge-control">
-          <button class="role-btn active admin" data-role="admin">Admin</button>
-          <button class="role-btn" data-role="analyst">Analyst</button>
-          <button class="role-btn" data-role="viewer">Viewer</button>
+        <div class="role-badge-control user-chip" title="Signed-in account">
+          <span id="header-user-email" class="user-chip-email"></span>
+          <span id="header-user-role" class="role-btn active"></span>
         </div>
-        <button class="btn btn-primary btn-sm" onclick="window.app.runAllEvaluations()" title="Run Mandatory Evaluation Cases T1-T6">
+        <button type="button" class="btn btn-secondary btn-sm" id="logout-btn">Log out</button>
+        <button class="btn btn-primary btn-sm" data-perm="evaluation.run" onclick="window.app.runAllEvaluations()" title="Run Mandatory Evaluation Cases T1-T6">
           <span data-icon="play"></span> Run Tests
         </button>
       </div>
@@ -66,7 +108,7 @@
                 <span class="nav-icon" data-icon="database"></span>
                 <span>Consented Dataset (FR-1)</span>
               </div>
-              <span class="nav-badge" id="sidebar-subject-count">5</span>
+              <span class="nav-badge" id="sidebar-subject-count">–</span>
             </div>
             <div class="nav-item" data-view="embeddings">
               <div class="nav-item-content">
@@ -113,7 +155,7 @@
               </div>
               <span class="badge badge-success" style="font-size: 10px;">7/7</span>
             </div>
-            <div class="nav-item" data-view="audit">
+            <div class="nav-item" data-view="audit" data-perm="audit.read">
               <div class="nav-item-content">
                 <span class="nav-icon" data-icon="link"></span>
                 <span>Audit Hash Chain</span>
@@ -147,13 +189,13 @@
 
       <!-- Viewport Content Area -->
       <main class="app-viewport">
-        <!-- Restricted Viewer Banner (shown when Viewer role is active) -->
+        <!-- Read-only banner (shown for the auditor role) -->
         <div id="restricted-view-banner" style="display: none; background: rgba(100, 116, 139, 0.15); border: 1px solid var(--border-medium); border-radius: var(--radius-sm); padding: 10px 16px; margin-bottom: 20px;">
           <div style="display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--text-primary); font-size: 13px;">
-            <span data-icon="eye"></span> Restricted Viewer Mode Active
+            <span data-icon="eye"></span> Auditor session (read-only)
           </div>
           <div style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">
-            End-user authorization policy enforced: Administrative actions, raw biometric vectors, and PII are redacted.
+            Write actions are hidden. The server enforces the same rules and rejects forced requests with 403.
           </div>
         </div>
 
@@ -251,7 +293,7 @@
               </p>
             </div>
             <div class="section-actions">
-              <button class="btn btn-primary btn-sm" onclick="window.app.openRegisterModal()">
+              <button class="btn btn-primary btn-sm" data-perm="subject.write" onclick="window.app.openRegisterModal()">
                 + Register Consented Subject
               </button>
             </div>
@@ -287,7 +329,7 @@
             <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 12px;">
               Uploaded images undergo 6-stage sanitization: Size check (max 5 MB) → Magic byte verification → Header dimension check → Full pixel decode → EXIF metadata stripping → AES-Fernet encryption at rest.
             </p>
-            <div class="dropzone" id="image-upload-dropzone" onclick="document.getElementById('hidden-file-input').click()">
+            <div class="dropzone" id="image-upload-dropzone" data-perm="subject.write" onclick="document.getElementById('hidden-file-input').click()">
               <input type="file" id="hidden-file-input" style="display: none;" accept="image/png, image/jpeg">
               <div class="dropzone-icon" data-icon="camera"></div>
               <div style="font-weight: 600; font-size: 13px; color: var(--text-primary); margin-bottom: 4px;">
@@ -543,7 +585,7 @@
               <label class="form-label">Select Active Consented Subject</label>
               <select class="form-select" id="deletion-subject-select"></select>
             </div>
-            <button class="btn btn-danger btn-sm" onclick="window.app.triggerWithdrawConsent(document.getElementById('deletion-subject-select').value)">
+            <button class="btn btn-danger btn-sm" data-perm="subject.write" onclick="window.app.triggerWithdrawConsent(document.getElementById('deletion-subject-select').value)">
               <span data-icon="trash2"></span> Revoke Consent & Cryptographically Zeroize
             </button>
           </div>
@@ -562,7 +604,7 @@
               <button class="btn btn-secondary btn-sm" onclick="window.app.exportCsv()">
                 <span data-icon="download"></span> Export CSV Results
               </button>
-              <button class="btn btn-primary btn-sm" onclick="window.app.runAllEvaluations()">
+              <button class="btn btn-primary btn-sm" data-perm="evaluation.run" onclick="window.app.runAllEvaluations()">
                 <span data-icon="refreshCw"></span> Re-Run All Tests
               </button>
             </div>
@@ -581,7 +623,7 @@
               </p>
             </div>
             <div class="section-actions">
-              <button class="btn btn-primary btn-sm" onclick="window.app.verifyChainManually()">
+              <button class="btn btn-primary btn-sm" data-perm="audit.read" onclick="window.app.verifyChainManually()">
                 <span data-icon="shield"></span> Verify Chain Integrity
               </button>
             </div>

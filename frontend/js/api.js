@@ -1,32 +1,61 @@
 /**
- * FaceTrust Auditor - Unified API Client & State Sync Layer
- * Directly interfaces with FastAPI endpoints while supporting resilient offline lab mode
+ * FaceTrust Auditor - API client
+ *
+ * - Every request is sent with credentials: 'include' (session cookie ft_session is httponly).
+ * - The CSRF token is kept in memory only. After a page reload it is re-read from the
+ *   readable ft_csrf cookie. Nothing auth-related is stored in localStorage.
+ * - State-changing requests (POST/PUT/PATCH/DELETE) carry the X-CSRF-Token header.
+ * - Errors are surfaced as ApiError { status, code, message } built only from the backend's
+ *   public error_code / message fields (never a stack trace or raw body).
  */
 
 import { APP_CONFIG } from './config.js';
-import { SAMPLE_SUBJECTS } from './samples.js';
+
+const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+// Auth endpoints whose 401 means "wrong credentials", not "session expired".
+const CREDENTIAL_PATHS = new Set(['/auth/login', '/auth/register']);
+
+export class ApiError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function readCookie(name) {
+  const prefix = `${name}=`;
+  for (const part of document.cookie.split(';')) {
+    const item = part.trim();
+    if (item.startsWith(prefix)) return decodeURIComponent(item.slice(prefix.length));
+  }
+  return null;
+}
 
 class ApiClient {
   constructor() {
     this.baseUrl = APP_CONFIG.apiBase;
-    this.csrfToken = localStorage.getItem('ft_csrf') || null;
-    this.currentUser = JSON.parse(localStorage.getItem('ft_user') || 'null') || {
-      id: "usr-admin-01",
-      email: "security.lead@facetrust.lab",
-      role: "admin",
-      is_active: true
-    };
-    this.isBackendOnline = false;
+    this.csrfToken = null;      // in memory only
+    this.currentUser = null;    // set from POST /auth/login or GET /auth/me
+    this.isBackendOnline = null; // null = unknown, true/false after first request
     this.subscribers = new Set();
-    
-    // In-memory dataset state (hydrated with SAMPLE_SUBJECTS)
-    this.localSubjects = [...SAMPLE_SUBJECTS];
+    this.listeners = { unauthorized: new Set(), toast: new Set(), connectivity: new Set() };
+
+    // Subjects come from GET /dataset/subjects only - no sample/offline fallback.
+    this.localSubjects = [];
     this.localAuditLog = [];
-    
+
+    // Older builds stored the CSRF token and user in localStorage; purge them.
+    try {
+      localStorage.removeItem('ft_csrf');
+      localStorage.removeItem('ft_user');
+    } catch { /* storage unavailable */ }
+
     this.initDefaultAuditLog();
-    this.checkHealth();
   }
 
+  // --- Store subscription (re-render hooks) ---
   subscribe(callback) {
     this.subscribers.add(callback);
     return () => this.subscribers.delete(callback);
@@ -36,153 +65,164 @@ class ApiClient {
     this.subscribers.forEach(cb => cb(this));
   }
 
-  async checkHealth() {
-    try {
-      const resp = await fetch(`${this.baseUrl}/health`, { method: 'GET' });
-      if (resp.ok) {
-        this.isBackendOnline = true;
-      } else {
-        this.isBackendOnline = false;
-      }
-    } catch {
-      this.isBackendOnline = false;
-    }
-    this.notify();
-    return this.isBackendOnline;
+  // --- Events: 'unauthorized', 'toast', 'connectivity' ---
+  on(event, callback) {
+    this.listeners[event].add(callback);
+    return () => this.listeners[event].delete(callback);
   }
 
-  setRole(role) {
-    if (this.currentUser) {
-      this.currentUser.role = role;
-      localStorage.setItem('ft_user', JSON.stringify(this.currentUser));
-      this.addAuditEntry({
-        event: "auth.role_simulated",
-        actor_id: this.currentUser.id,
-        actor_role: this.currentUser.role,
-        payload: { simulated_role: role }
-      });
+  emit(event, payload) {
+    this.listeners[event].forEach(cb => cb(payload));
+  }
+
+  setOnline(online) {
+    if (this.isBackendOnline !== online) {
+      this.isBackendOnline = online;
+      this.emit('connectivity', online);
       this.notify();
     }
   }
 
-  // --- Consented Subjects (FR-1, FR-6) ---
-  async listSubjects(params = {}) {
-    if (this.isBackendOnline) {
-      try {
-        const query = new URLSearchParams(params).toString();
-        const resp = await fetch(`${this.baseUrl}/dataset/subjects?${query}`, {
-          credentials: 'include'
-        });
-        if (resp.ok) {
-          const data = await resp.json();
-          return data.items || [];
-        }
-      } catch (e) {
-        console.warn("Backend API request failed, falling back to local state", e);
+  getCsrfToken() {
+    return this.csrfToken || readCookie(APP_CONFIG.csrfCookieName);
+  }
+
+  clearSession() {
+    this.csrfToken = null;
+    this.currentUser = null;
+    this.localSubjects = [];
+    this.notify();
+  }
+
+  can(permission) {
+    const role = this.currentUser?.role;
+    const allowed = APP_CONFIG.rolePermissions[permission] || [];
+    return Boolean(role) && allowed.includes(role);
+  }
+
+  /**
+   * Core request helper.
+   * @param {string} method
+   * @param {string} path      path below apiBase, e.g. '/auth/me'
+   * @param {object} [opts]    { json, formData, quiet } - quiet suppresses the error toast
+   */
+  async request(method, path, opts = {}) {
+    const headers = { Accept: 'application/json' };
+    let body;
+    if (opts.json !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify(opts.json);
+    } else if (opts.formData) {
+      body = opts.formData; // browser sets the multipart boundary
+    }
+    if (UNSAFE_METHODS.has(method)) {
+      const csrf = this.getCsrfToken();
+      if (csrf) headers[APP_CONFIG.csrfHeaderName] = csrf;
+    }
+
+    let resp;
+    try {
+      resp = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body,
+        credentials: 'include'
+      });
+    } catch {
+      this.setOnline(false);
+      throw new ApiError(0, 'NETWORK-UNREACHABLE', 'The FaceTrust backend is unreachable.');
+    }
+    this.setOnline(true);
+
+    let data = null;
+    if (resp.status !== 204) {
+      try { data = await resp.json(); } catch { data = null; }
+    }
+    if (resp.ok) return data;
+
+    const code = (data && typeof data.error_code === 'string') ? data.error_code : `HTTP-${resp.status}`;
+    const message = (data && typeof data.message === 'string') ? data.message : 'The request failed.';
+    const error = new ApiError(resp.status, code, message);
+
+    if (resp.status === 401 && !CREDENTIAL_PATHS.has(path)) {
+      this.clearSession();
+      this.emit('unauthorized', error);
+    } else if (!opts.quiet) {
+      if (resp.status === 403) {
+        this.emit('toast', { kind: 'error', text: 'Not permitted.' });
+      } else if (resp.status === 429) {
+        this.emit('toast', { kind: 'error', text: 'Too many requests, wait a minute and try again.' });
+      } else {
+        this.emit('toast', { kind: 'error', text: `${code}: ${message}` });
       }
     }
-    
-    // Local fallback
-    let list = [...this.localSubjects];
-    if (params.group) list = list.filter(s => s.group === params.group);
-    if (params.consent_status) list = list.filter(s => s.consent_status === params.consent_status);
-    return list;
+    throw error;
+  }
+
+  // --- Health ---
+  async checkHealth() {
+    try {
+      await this.request('GET', '/health', { quiet: true });
+    } catch (e) {
+      // Any HTTP answer means the server is reachable.
+      if (e.code === 'NETWORK-UNREACHABLE') return false;
+    }
+    return true;
+  }
+
+  // --- Authentication ---
+  async me() {
+    const user = await this.request('GET', '/auth/me', { quiet: true });
+    this.currentUser = user;
+    this.notify();
+    return user;
+  }
+
+  async login(email, password) {
+    const data = await this.request('POST', '/auth/login', { json: { email, password }, quiet: true });
+    this.currentUser = data.user;
+    this.csrfToken = data.csrf_token;
+    this.notify();
+    return data.user;
+  }
+
+  async register(email, password) {
+    return this.request('POST', '/auth/register', { json: { email, password }, quiet: true });
+  }
+
+  async logout() {
+    try {
+      await this.request('POST', '/auth/logout', { quiet: true });
+    } finally {
+      this.clearSession();
+    }
+  }
+
+  // --- Consented Subjects (FR-1) ---
+  async listSubjects(params = {}) {
+    const query = new URLSearchParams(params).toString();
+    const data = await this.request('GET', `/dataset/subjects${query ? `?${query}` : ''}`);
+    return data?.items || [];
+  }
+
+  async refreshSubjects() {
+    this.localSubjects = await this.listSubjects({ limit: 200 });
+    this.notify();
+    return this.localSubjects;
   }
 
   async createSubject(payload) {
-    // Audit action
-    this.addAuditEntry({
-      event: "SUBJECT_REGISTERED",
-      actor_id: this.currentUser?.id,
-      actor_role: this.currentUser?.role,
-      payload: {
-        subject_code: payload.subject_code,
-        purpose: payload.purpose,
-        group: payload.group,
-        consent_status: "granted"
-      }
-    });
-
-    if (this.isBackendOnline) {
-      try {
-        const resp = await fetch(`${this.baseUrl}/dataset/subjects`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(this.csrfToken ? { [APP_CONFIG.csrfHeaderName]: this.csrfToken } : {})
-          },
-          body: JSON.stringify(payload),
-          credentials: 'include'
-        });
-        if (resp.ok) {
-          const created = await resp.json();
-          this.localSubjects.unshift(created);
-          this.notify();
-          return created;
-        }
-      } catch (e) {
-        console.warn("Backend API subject creation failed, using local fallback", e);
-      }
-    }
-
-    // Local creation
-    const newSub = {
-      id: `sub-${Date.now().toString(36)}`,
-      subject_code: payload.subject_code,
-      consent_status: "granted",
-      consent_date: payload.consent_date,
-      purpose: payload.purpose,
-      group: payload.group,
-      group_label: payload.group,
-      image_count: 0,
-      clean_hash: "sha256:" + Math.random().toString(16).substring(2).padEnd(64, '0'),
-      created_at: new Date().toISOString()
-    };
-    this.localSubjects.unshift(newSub);
-    this.notify();
-    return newSub;
+    const created = await this.request('POST', '/dataset/subjects', { json: payload });
+    await this.refreshSubjects();
+    return created;
   }
 
-  async withdrawConsent(subjectId, reason = "Subject exercised right to be forgotten (FR-6)") {
-    this.addAuditEntry({
-      event: "CONSENT_WITHDRAWN",
-      actor_id: this.currentUser?.id,
-      actor_role: this.currentUser?.role,
-      payload: { subject_id: subjectId, reason }
+  async withdrawConsent(subjectId, reason = "Subject withdrew consent") {
+    const updated = await this.request('POST', `/dataset/subjects/${encodeURIComponent(subjectId)}/withdraw-consent`, {
+      json: { reason }
     });
-
-    if (this.isBackendOnline) {
-      try {
-        const resp = await fetch(`${this.baseUrl}/dataset/subjects/${subjectId}/withdraw-consent`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(this.csrfToken ? { [APP_CONFIG.csrfHeaderName]: this.csrfToken } : {})
-          },
-          body: JSON.stringify({ reason }),
-          credentials: 'include'
-        });
-        if (resp.ok) {
-          const updated = await resp.json();
-          const idx = this.localSubjects.findIndex(s => s.id === subjectId || s.subject_code === subjectId);
-          if (idx !== -1) this.localSubjects[idx] = updated;
-          this.notify();
-          return updated;
-        }
-      } catch (e) {
-        console.warn("Backend consent withdrawal failed, using local update", e);
-      }
-    }
-
-    // Local update
-    const sub = this.localSubjects.find(s => s.id === subjectId || s.subject_code === subjectId);
-    if (sub) {
-      sub.consent_status = "withdrawn";
-      sub.image_count = 0;
-      sub.clean_hash = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
-    }
-    this.notify();
-    return sub;
+    await this.refreshSubjects();
+    return updated;
   }
 
   // --- Append-Only Audit Logging with Cryptographic Hash Chain ---

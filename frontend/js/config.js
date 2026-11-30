@@ -10,11 +10,14 @@ export const APP_CONFIG = {
   assignment: "Class 2, Group 5",
   domain: "Facial Recognition Security",
   
-  // API Base URL (defaults to standard FastAPI port 8000)
-  apiBase: "http://127.0.0.1:8000/api/v1",
-  
-  // Storage / Session cookies & headers
-  sessionCookieName: "ft_session",
+  // API Base URL. Set VITE_API_BASE in frontend/.env (see .env.example).
+  // Open the UI on http://127.0.0.1:5173 so the ft_csrf cookie set by the API
+  // (127.0.0.1:8000) is readable from document.cookie.
+  apiBase: import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000/api/v1",
+
+  // Session cookies & headers (names match app/core/config.py)
+  sessionCookieName: "ft_session", // httponly - never readable by JS
+  csrfCookieName: "ft_csrf",
   csrfHeaderName: "X-CSRF-Token",
   
   // Tunables from backend engine/policy.py & defaults.json
@@ -53,11 +56,23 @@ export const APP_CONFIG = {
     "liveness.votes_required": { type: "int", min: 1, max: 4, step: 1, label: "Liveness: Votes Required for Spoof", desc: "Number of cue violations needed to declare presentation attack" }
   },
 
-  // User Roles defined in system spec
+  // User roles - must match app/models/user.py UserRole
   roles: {
     ADMIN: "admin",
     ANALYST: "analyst",
-    VIEWER: "viewer"
+    AUDITOR: "auditor"
+  },
+
+  // UI role matrix (task file section 0.2). This only hides/disables controls;
+  // the backend remains the authority and answers 403 on any forced request.
+  rolePermissions: {
+    "subject.read": ["admin", "analyst", "auditor"],
+    "subject.write": ["admin", "analyst"],      // create subject, upload image, withdraw consent
+    "evaluation.run": ["admin", "analyst"],
+    "subject.delete": ["admin"],                // FR-6 deletion
+    "policy.write": ["admin"],
+    "users.manage": ["admin"],
+    "audit.read": ["admin", "auditor"]          // audit log / verify chain
   },
 
   // Allowed Purposes for Consent (FR-1)
