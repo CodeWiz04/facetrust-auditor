@@ -1,0 +1,4 @@
+subject_code,consent_given,consent_date,purpose,group,form_reference
+sub_900,true,2026-01-15,evaluation,example_group_a,FORM-EXAMPLE-0001
+sub_901,true,2026-01-16,bias_audit,example_group_b,FORM-EXAMPLE-0002
+sub_902,false,2026-01-17,threshold_tuning,undisclosed,FORM-EXAMPLE-0003

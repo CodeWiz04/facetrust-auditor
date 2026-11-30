@@ -46,6 +46,65 @@ MODEL_VERSION = "1.0.0"
 GROUPS = ("group_a", "group_b", "group_c")
 
 
+def seed_synthetic_subjects(
+    db,
+    *,
+    subjects: int = 96,
+    per_subject: int = 5,
+    dim: int = 128,
+    noise: float = 0.45,
+    seed: int = 2026,
+    bias: bool = False,
+    prefix: str = PREFIX,
+    model_name: str = MODEL_NAME,
+    model_version: str = MODEL_VERSION,
+) -> list[str]:
+    """Add synthetic consented subjects + encrypted embeddings; commit; return subject ids.
+
+    Reused by scripts/run_evaluation_suite.py (FR-3 T1/T2 evidence).
+    """
+    rng = np.random.default_rng(seed)
+    ids: list[str] = []
+    for s in range(subjects):
+        code = f"{prefix}{s:04d}"
+        sub = Subject(
+            subject_code=code,
+            consent_status=ConsentStatus.GRANTED.value,
+            consent_date="2026-11-01",
+            purpose="evaluation",
+            group=GROUPS[s % len(GROUPS)],
+        )
+        db.add(sub)
+        db.flush()
+        ids.append(sub.id)
+        identity = rng.normal(size=dim)
+        sample_noise = noise * (3.0 if bias and sub.group == "group_c" else 1.0)
+        for k in range(per_subject):
+            img = SubjectImage(
+                subject_id=sub.id,
+                original_filename=f"synthetic_{k}.png",
+                input_hash=f"sha256:synthetic-{code}-{k}",
+                clean_hash=f"sha256:synthetic-clean-{code}-{k}",
+                storage_path="synthetic/none.enc",   # no image file exists
+                width=150,
+                height=150,
+                detected_type="png",
+            )
+            db.add(img)
+            db.flush()
+            vector = identity + rng.normal(scale=sample_noise, size=dim)
+            db.add(BiometricEmbedding(
+                image_id=img.id,
+                subject_id=sub.id,
+                model_name=model_name,
+                model_version=model_version,
+                encrypted_embedding=encrypt_embedding(vector.tolist()),
+                vector_dim=dim,
+            ))
+    db.commit()
+    return ids
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     p.add_argument("--subjects", type=int, default=96,
@@ -79,43 +138,15 @@ def main() -> int:
         if args.reset:
             return 0
 
-        rng = np.random.default_rng(args.seed)
-        for s in range(args.subjects):
-            code = f"{PREFIX}{s:04d}"
-            sub = Subject(
-                subject_code=code,
-                consent_status=ConsentStatus.GRANTED.value,
-                consent_date="2026-11-01",
-                purpose="evaluation",
-                group=GROUPS[s % len(GROUPS)],
-            )
-            db.add(sub)
-            db.flush()
-            identity = rng.normal(size=args.dim)
-            noise = args.noise * (3.0 if args.bias and sub.group == "group_c" else 1.0)
-            for k in range(args.per_subject):
-                img = SubjectImage(
-                    subject_id=sub.id,
-                    original_filename=f"synthetic_{k}.png",
-                    input_hash=f"sha256:synthetic-{code}-{k}",
-                    clean_hash=f"sha256:synthetic-clean-{code}-{k}",
-                    storage_path="synthetic/none.enc",   # no image file exists
-                    width=150,
-                    height=150,
-                    detected_type="png",
-                )
-                db.add(img)
-                db.flush()
-                vector = identity + rng.normal(scale=noise, size=args.dim)
-                db.add(BiometricEmbedding(
-                    image_id=img.id,
-                    subject_id=sub.id,
-                    model_name=MODEL_NAME,
-                    model_version=MODEL_VERSION,
-                    encrypted_embedding=encrypt_embedding(vector.tolist()),
-                    vector_dim=args.dim,
-                ))
-        db.commit()
+        seed_synthetic_subjects(
+            db,
+            subjects=args.subjects,
+            per_subject=args.per_subject,
+            dim=args.dim,
+            noise=args.noise,
+            seed=args.seed,
+            bias=args.bias,
+        )
 
     n = args.subjects * args.per_subject
     print(f"seeded {args.subjects} synthetic subjects / {n} encrypted embeddings")

@@ -20,7 +20,8 @@ quarantine/
 exports/
 reports/private/
 fixtures/private/
-fixtures/sample_images/
+# fixtures/sample_images/ IS tracked: consented, EXIF-stripped samples only,
+# checked by scripts/verify_fixtures.py (see fixtures/sample_images/README.md).
 fixtures/**/*_original.*
 fixtures/**/*.exif
 *.npy
