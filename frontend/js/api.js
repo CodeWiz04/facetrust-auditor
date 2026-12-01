@@ -174,6 +174,9 @@ class ApiClient {
   setOnline(online) {
     if (this.isBackendOnline !== online) {
       this.isBackendOnline = online;
+      // Never keep showing server lists while the server is unreachable: views fall back to
+      // their empty states until data is fetched again.
+      if (!online) this.localSubjects = [];
       this.emit('connectivity', online);
       this.notify();
     }
@@ -263,9 +266,14 @@ class ApiClient {
   }
 
   // --- Health ---
+  /** GET /health -> { status, service, version, environment } (unauthenticated). */
+  async getHealth(opts = {}) {
+    return this.request('GET', '/health', opts);
+  }
+
   async checkHealth() {
     try {
-      await this.request('GET', '/health', { quiet: true });
+      await this.getHealth({ quiet: true });
     } catch (e) {
       // Any HTTP answer means the server is reachable.
       if (e.code === 'NETWORK-UNREACHABLE') return false;
@@ -306,6 +314,12 @@ class ApiClient {
     const query = new URLSearchParams(params).toString();
     const data = await this.request('GET', `/dataset/subjects${query ? `?${query}` : ''}`);
     return data?.items || [];
+  }
+
+  /** Server-side count of subjects with a consent status (GET /dataset/subjects -> total). */
+  async countSubjects(consentStatus, opts = {}) {
+    const data = await this.request('GET', `/dataset/subjects${queryString({ consent_status: consentStatus, limit: 1 })}`, opts);
+    return data?.total ?? 0;
   }
 
   async refreshSubjects() {

@@ -4,7 +4,7 @@
  * Every case calls the API and records what the server returned. Nothing here computes a
  * security result: the browser only compares the server's answer with the expected answer
  * (e.g. "did the server flag this image", "is the returned curve monotonic").
- * No engine.js / samples.js import - there is no in-browser simulation.
+ * There is no in-browser stand-in for any backend computation.
  *
  * Result record (exported as JSON/CSV):
  *   { id, name, requirement, input, expected, actual, evidence, passed, status,
@@ -523,8 +523,9 @@ function saveBlob(content, type, filename) {
 
 // ------------------------------------------------------------------ UI controller
 export class EvaluationSuite {
-  constructor({ toast } = {}) {
+  constructor({ toast, onChange } = {}) {
     this.toast = toast || (() => {});
+    this.onChange = onChange || (() => {});
     this.results = new Map();   // id -> result record (+ view/draw)
     this.state = {};            // T1 response shared with T2
     this.files = {};
@@ -540,6 +541,7 @@ export class EvaluationSuite {
     this.policy = null;
     if (this.root) this.root.innerHTML = '';
     this.root = null;
+    this.onChange();
   }
 
   get role() {
@@ -621,6 +623,7 @@ export class EvaluationSuite {
         this.setCaseStatus(test.id, 'running…');
         await this.runCase(test);
         this.renderResults();
+        this.onChange();
       }
     } finally {
       this.running = false;
@@ -787,7 +790,7 @@ export class EvaluationSuite {
       <div class="card" style="margin-bottom:12px;" data-detail="${esc(r.id)}">
         <div class="card-header"><div class="card-title">${esc(r.id)} · ${esc(r.name)}</div>
           <span class="badge ${r.status === 'PASS' ? 'badge-success' : 'badge-danger'}">${esc(r.status)}</span></div>
-        <div style="font-size:12px;">${r.view}</div>
+        <div style="font-size:12px; overflow-x:auto;">${r.view}</div>
       </div>`).join('');
     requestAnimationFrame(() => {
       withView.filter(r => r.draw).forEach(r => {
