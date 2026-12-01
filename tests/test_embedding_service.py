@@ -73,6 +73,30 @@ def test_missing_backend_uses_explicit_pixel_descriptor(monkeypatch):
     assert len(vector) == 128
 
 
+def test_deepface_backend_selected_by_environment(monkeypatch):
+    class FakeDeepFaceBackend(FakeDlibBackend):
+        name = "deepface-facenet-128d"
+        version = "test-deepface"
+
+    monkeypatch.setenv("FACE_EMBEDDING_BACKEND", "deepface")
+    monkeypatch.setattr(
+        "app.services.embedding_service.DeepFaceBackend",
+        lambda: FakeDeepFaceBackend(),
+    )
+    vector, name, version, dim = extract_and_encrypt_image_embedding(_validated(), CFG_HASH)
+    assert name == "deepface-facenet-128d"
+    assert version == "test-deepface"
+    assert dim == 128
+    assert len(vector) == 128
+
+
+def test_unknown_backend_configuration_fails_loudly(monkeypatch):
+    monkeypatch.setenv("FACE_EMBEDDING_BACKEND", "unknown-model")
+    with pytest.raises(EngineError) as exc:
+        extract_and_encrypt_image_embedding(_validated(), CFG_HASH)
+    assert exc.value.code == "EMB-BACKEND-ERROR"
+
+
 def test_embedding_endpoint_requires_authentication(client):
     response = client.post(
         "/api/v1/dataset/subjects/subject-id/images/image-id/embed"
