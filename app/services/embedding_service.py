@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from io import BytesIO
 
@@ -18,7 +19,7 @@ from app.services import policy_service
 from engine.dataset_validator import ValidatedImage, validate_image
 from engine.embeddings import extract_embedding
 from engine.errors import EngineError
-from engine.face_backends import FaceRecognitionBackend
+from engine.face_backends import DeepFaceBackend, FaceRecognitionBackend
 
 
 def _pixel_descriptor(validated: ValidatedImage) -> list[float]:
@@ -35,11 +36,25 @@ def _raise_rejection(decision) -> None:
     raise EngineError(code, reason)
 
 
+def _build_backend():
+    """Create the configured real backend, defaulting to dlib.
+
+    ``FACE_EMBEDDING_BACKEND=deepface`` selects the optional Facenet backend.
+    Availability failures are handled by the caller's existing fallback path.
+    """
+    selected = os.getenv("FACE_EMBEDDING_BACKEND", "dlib").strip().lower()
+    if selected in {"dlib", "face_recognition"}:
+        return FaceRecognitionBackend()
+    if selected in {"deepface", "facenet"}:
+        return DeepFaceBackend()
+    raise EngineError("EMB-BACKEND-ERROR", f"unknown embedding backend '{selected}'")
+
+
 def extract_and_encrypt_image_embedding(
     validated: ValidatedImage,
     cfg_hash: str,
 ) -> tuple[list[float], str, str, int]:
-    """Extract a dlib-resnet-128d vector, rejecting images without exactly one usable face.
+    """Extract a real 128-d vector, rejecting images without exactly one usable face.
 
     The pixel-descriptor fallback is used ONLY when the dlib backend cannot be
     loaded (EMB-BACKEND-UNAVAILABLE). When the backend is available, a missing
@@ -47,7 +62,7 @@ def extract_and_encrypt_image_embedding(
     the engine's error code; backend runtime errors propagate unchanged.
     """
     try:
-        backend = FaceRecognitionBackend()
+        backend = _build_backend()
     except EngineError as exc:
         if exc.code != "EMB-BACKEND-UNAVAILABLE":
             raise
@@ -113,7 +128,7 @@ def embed_subject_image(
             limits=config["limits"],
             claimed_name=image.original_filename,
         )
-        backend = FaceRecognitionBackend()
+        backend = _build_backend()
         decision, vector = extract_embedding(validated, backend, cfg_hash)
         if vector is None:
             _raise_rejection(decision)
