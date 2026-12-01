@@ -963,20 +963,14 @@
             </div>
           </div>
 
-          <details class="card demo-box">
-            <summary class="card-title" style="cursor: pointer;">Local demo (not real data): tamper simulation</summary>
-            <p style="font-size: 12px; color: var(--accent-amber); margin: 10px 0;">
-              Everything in this box runs only in your browser on a made-up chain. It does not read or change the server's audit log.
-            </p>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="window.app.verifyDemoChain()">Verify demo chain</button>
-            <div id="audit-demo-status" class="explain-box" style="margin: 10px 0;"></div>
-            <div class="table-container">
-              <table class="data-table">
-                <thead><tr><th>Seq</th><th>Event</th><th>prev_hash</th><th>entry_hash</th><th></th></tr></thead>
-                <tbody id="audit-demo-body"></tbody>
-              </table>
-            </div>
-          </details>
+          <div class="explain-box" style="margin-top: 16px;">
+            <strong>How tamper detection is demonstrated:</strong> the browser never re-computes or edits the chain.
+            "Verify chain (server)" calls <code>GET /audit/verify</code>, which recomputes every <code>entry_hash</code> on the
+            server and reports the first broken entry. Tamper detection itself is demonstrated outside the browser with
+            <code>python scripts/verify_audit_chain.py</code> (run against a test copy of the database after editing a row)
+            and the backend tests <code>pytest -q tests/test_backend_audit.py</code>
+            (<code>test_tampering_with_an_entry_breaks_the_chain</code>).
+          </div>
         </section>
 
         <!-- ================= VIEW 10: REPORTS ================= -->

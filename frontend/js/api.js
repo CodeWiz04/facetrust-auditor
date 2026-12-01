@@ -143,15 +143,12 @@ class ApiClient {
 
     // Subjects come from GET /dataset/subjects only - no sample/offline fallback.
     this.localSubjects = [];
-    this.localAuditLog = [];
 
     // Older builds stored the CSRF token and user in localStorage; purge them.
     try {
       localStorage.removeItem('ft_csrf');
       localStorage.removeItem('ft_user');
     } catch { /* storage unavailable */ }
-
-    this.initDefaultAuditLog();
   }
 
   // --- Store subscription (re-render hooks) ---
@@ -517,107 +514,6 @@ class ApiClient {
     const formData = new FormData();
     formData.append('file', file, file.name);
     return this.request('POST', '/liveness/check', { formData, ...opts });
-  }
-
-  // --- LOCAL DEMO ONLY (not real data) ---
-  // In-browser simulated hash chain used by the "Local demo" box in the Audit view and by the
-  // not-yet-wired evaluation suite. Real audit data comes from getAuditEvents()/verifyAudit().
-  initDefaultAuditLog() {
-    const genesisHash = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
-    let prev = genesisHash;
-    const initialEvents = [
-      { event: "system.boot", payload: { version: "0.1.0", env: "development" }, time: "2026-11-01T08:00:00Z" },
-      { event: "policy.loaded", payload: { config_hash: "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", version: 1 }, time: "2026-11-01T08:00:01Z" },
-      { event: "user.bootstrap_admin", payload: { email: "security.lead@facetrust.lab", role: "admin" }, time: "2026-11-01T08:00:05Z" },
-      { event: "SUBJECT_REGISTERED", payload: { subject_code: "SUB-ALICE-VANCE", purpose: "evaluation" }, time: "2026-11-01T10:14:00Z" },
-      { event: "IMAGE_INGESTED", payload: { subject_id: "sub-001-av", width: 480, height: 480, clean_hash: "sha256:4a8b79e2c10b4290f1190bc117a221f7cba00192e8fa01726a2bc417081eefaa" }, time: "2026-11-01T10:14:05Z" },
-      { event: "threshold.tuned", payload: { key: "match_threshold", old: 0.50, new: 0.52 }, time: "2026-11-02T14:30:00Z" }
-    ];
-
-    this.localAuditLog = initialEvents.map((e, idx) => {
-      const seq = idx + 1;
-      const strToHash = `${seq}|${e.event}|${prev}|${JSON.stringify(e.payload)}|${e.time}`;
-      // Synchronous seed hash representation
-      const entryHash = "sha256:" + Math.abs(this.hashCode(strToHash)).toString(16).padStart(64, 'a');
-      const item = {
-        seq,
-        event: e.event,
-        actor_id: "usr-admin-01",
-        actor_role: "admin",
-        ip: "127.0.0.1",
-        payload: e.payload,
-        prev_hash: prev,
-        entry_hash: entryHash,
-        created_at: e.time
-      };
-      prev = entryHash;
-      return item;
-    });
-  }
-
-  hashCode(str) {
-    let hash = 0;
-    for (let i = 0; i < str.length; i++) {
-      hash = (Math.imul(31, hash) + str.charCodeAt(i)) | 0;
-    }
-    return hash;
-  }
-
-  addAuditEntry(data) {
-    const seq = this.localAuditLog.length + 1;
-    const prev = this.localAuditLog.length > 0 ? this.localAuditLog[this.localAuditLog.length - 1].entry_hash : "sha256:0000000000000000000000000000000000000000000000000000000000000000";
-    const time = new Date().toISOString();
-    const strToHash = `${seq}|${data.event}|${prev}|${JSON.stringify(data.payload)}|${time}`;
-    const entryHash = "sha256:" + Math.abs(this.hashCode(strToHash)).toString(16).padStart(64, 'f');
-    
-    const entry = {
-      seq,
-      event: data.event,
-      actor_id: data.actor_id || this.currentUser?.id || "anon",
-      actor_role: data.actor_role || this.currentUser?.role || "analyst",
-      ip: "127.0.0.1",
-      payload: data.payload || {},
-      prev_hash: prev,
-      entry_hash: entryHash,
-      created_at: time
-    };
-    
-    this.localAuditLog.push(entry);
-    this.notify();
-    return entry;
-  }
-
-  // LOCAL DEMO ONLY (not real data): recomputes the in-browser simulated chain
-  verifyAuditChain() {
-    for (let i = 0; i < this.localAuditLog.length; i++) {
-      const current = this.localAuditLog[i];
-      if (i > 0) {
-        const previous = this.localAuditLog[i - 1];
-        if (current.prev_hash !== previous.entry_hash) {
-          return {
-            valid: false,
-            broken_at_seq: current.seq,
-            checked_count: i + 1,
-            reason: `Broken chain link at seq ${current.seq}: prev_hash does not match entry_hash of seq ${previous.seq}`
-          };
-        }
-      }
-    }
-    return {
-      valid: true,
-      broken_at_seq: null,
-      checked_count: this.localAuditLog.length,
-      head_hash: this.localAuditLog.length > 0 ? this.localAuditLog[this.localAuditLog.length - 1].entry_hash : null
-    };
-  }
-
-  // Tamper simulator to demonstrate acceptance criterion
-  tamperLogEntry(seq) {
-    const entry = this.localAuditLog.find(e => e.seq === seq);
-    if (entry) {
-      entry.payload = { ...entry.payload, TAMPERED_DATA: "unauthorized_data_modification" };
-      this.notify();
-    }
   }
 }
 

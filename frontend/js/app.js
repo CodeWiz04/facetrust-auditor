@@ -1485,7 +1485,6 @@ class AppController {
   renderAuditView() {
     this.verifyAuditChain();
     this.loadAuditEvents('latest');
-    this.renderDemoChain();
   }
 
   async verifyAuditChain() {
@@ -1576,36 +1575,6 @@ class AppController {
         <td style="font-family:var(--font-mono); font-size:10px; color:#64748B;" title="${escapeHtml(e.prev_hash)}">${escapeHtml(shortHash(e.prev_hash, 14))}</td>
         <td style="font-family:var(--font-mono); font-size:10px; color:var(--accent-cyan);" title="${escapeHtml(e.entry_hash)}">${escapeHtml(shortHash(e.entry_hash, 14))}</td>
       </tr>`).join('');
-  }
-
-  // LOCAL DEMO ONLY: in-browser simulated chain, kept in the clearly labelled demo box.
-  renderDemoChain() {
-    const tbody = document.getElementById('audit-demo-body');
-    if (!tbody) return;
-    tbody.innerHTML = api.localAuditLog.map(e => `
-      <tr>
-        <td>#${e.seq}</td>
-        <td>${escapeHtml(e.event)}</td>
-        <td style="font-family:var(--font-mono); font-size:10px;">${escapeHtml(shortHash(e.prev_hash, 14))}</td>
-        <td style="font-family:var(--font-mono); font-size:10px;">${escapeHtml(shortHash(e.entry_hash, 14))}</td>
-        <td><button type="button" class="btn btn-secondary btn-sm" onclick="window.app.tamperDemoEntry(${e.seq})">Simulate tamper (demo)</button></td>
-      </tr>`).join('');
-    this.verifyDemoChain();
-  }
-
-  tamperDemoEntry(seq) {
-    api.tamperLogEntry(seq);
-    this.renderDemoChain();
-  }
-
-  verifyDemoChain() {
-    const box = document.getElementById('audit-demo-status');
-    if (!box) return;
-    const st = api.verifyAuditChain();
-    box.className = `explain-box ${st.valid ? 'success' : 'danger'}`;
-    box.textContent = st.valid
-      ? `Demo chain intact (${st.checked_count} made-up entries).`
-      : `Demo chain broken at seq #${st.broken_at_seq}: ${st.reason}`;
   }
 
   // --- View 10: Reports (server) ---
