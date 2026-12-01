@@ -9,7 +9,7 @@ from PIL import Image
 from engine.dataset_validator import validate_image
 from engine.embeddings import cosine_score, extract_embedding, l2_normalize
 from engine.errors import EngineError
-from engine.face_backends import FaceRecognitionBackend
+from engine.face_backends import DeepFaceBackend, FaceRecognitionBackend
 from engine.hashing import config_hash
 from engine.policy import load_default_config
 from tests.fakes import FakeBackend
@@ -169,3 +169,60 @@ def test_real_backend_smoke_blank_image_has_no_face():
     d, vec = extract_embedding(make_validated(), backend, CH)
     assert d.rules_fired == ("EMB-NO-FACE",) and vec is None
     assert d.model == "dlib-resnet-128d"
+
+
+# ---------- optional DeepFace backend ----------
+class FakeDeepFace:
+    """Minimal stand-in for the DeepFace module used by backend tests."""
+
+    __version__ = "0.0.79-test"
+
+    def __init__(self, results=None, error=None):
+        self.results = results or []
+        self.error = error
+        self.calls: list[dict] = []
+
+    def represent(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error is not None:
+            raise self.error
+        return self.results
+
+
+def test_deepface_backend_returns_one_vector_per_face():
+    module = FakeDeepFace(
+        results=[
+            {"embedding": np.linspace(-1.0, 1.0, 128).tolist()},
+            {"embedding": np.linspace(1.0, -1.0, 128).tolist()},
+        ]
+    )
+    backend = DeepFaceBackend(_module=module)
+    vectors = backend.embed_faces(np.zeros((32, 32, 3), dtype=np.uint8))
+
+    assert backend.name == "deepface-facenet-128d"
+    assert backend.dim == 128
+    assert len(vectors) == 2
+    assert all(v.shape == (128,) for v in vectors)
+    assert module.calls[0]["model_name"] == "Facenet"
+    assert module.calls[0]["enforce_detection"] is True
+
+
+def test_deepface_backend_maps_no_face_to_empty_list():
+    module = FakeDeepFace(error=ValueError("no face detected"))
+    backend = DeepFaceBackend(_module=module)
+    assert backend.embed_faces(np.zeros((32, 32, 3), dtype=np.uint8)) == []
+
+
+def test_deepface_backend_wraps_unexpected_runtime_errors():
+    module = FakeDeepFace(error=RuntimeError("native failure"))
+    backend = DeepFaceBackend(_module=module)
+    with pytest.raises(EngineError) as ei:
+        backend.embed_faces(np.zeros((32, 32, 3), dtype=np.uint8))
+    assert ei.value.code == "EMB-BACKEND-ERROR"
+    assert "native failure" not in str(ei.value)
+
+
+def test_deepface_backend_requires_facenet_model():
+    with pytest.raises(EngineError) as ei:
+        DeepFaceBackend(model_name="VGG-Face", _module=FakeDeepFace())
+    assert ei.value.code == "EMB-BACKEND-ERROR"
