@@ -1,14 +1,13 @@
 /**
- * FaceTrust Auditor - Configuration & Policy Specifications
- * Matches backend engine/config/defaults.json and system architecture
+ * FaceTrust Auditor - frontend configuration.
+ *
+ * Holds only connection settings, UI labels and the UI role matrix. It holds NO policy values
+ * (thresholds, limits, liveness cut-offs): those are read from the server (GET /policy,
+ * GET /threshold/policy) and every decision is made by the backend.
  */
 
 export const APP_CONFIG = {
   appName: "FaceTrust Auditor",
-  version: "1.0.0",
-  engineVersion: "0.1.0",
-  assignment: "Class 2, Group 5",
-  domain: "Facial Recognition Security",
   
   // API Base URL. Set VITE_API_BASE in frontend/.env (see .env.example).
   // Open the UI on http://127.0.0.1:5173 so the ft_csrf cookie set by the API
@@ -20,29 +19,6 @@ export const APP_CONFIG = {
   csrfCookieName: "ft_csrf",
   csrfHeaderName: "X-CSRF-Token",
   
-  // Tunables from backend engine/policy.py & defaults.json
-  defaults: {
-    config_version: 1,
-    match_threshold: 0.50,
-    target_far: 0.01,
-    min_group_n: 30,
-    liveness: {
-      blur_min: 100.0,
-      hf_max: 0.85,
-      glare_max: 0.02,
-      bright_min: 60.0,
-      bright_max: 200.0,
-      votes_required: 2
-    },
-    limits: {
-      max_image_bytes: 5000000,
-      max_dimension: 4000,
-      min_dimension: 100,
-      max_manifest_bytes: 1000000,
-      max_manifest_rows: 5000
-    }
-  },
-
   // Labels and input hints for the tunables GET /policy lists. Ranges mirror engine/policy.py
   // TUNABLES; the server validates every value.
   tunableRanges: {
@@ -77,20 +53,5 @@ export const APP_CONFIG = {
     "audit.read": ["admin", "auditor"],         // audit log / verify chain
     "reports.read": ["admin", "auditor"],       // /reports/json, /reports/csv
     "policy.read": ["admin", "auditor"]         // /policy/history (GET /policy is admin only)
-  },
-
-  // Allowed Purposes for Consent (FR-1)
-  allowedPurposes: [
-    { id: "evaluation", label: "Model Evaluation" },
-    { id: "threshold_tuning", label: "Threshold Tuning" },
-    { id: "bias_audit", label: "Demographic Bias Auditing" }
-  ],
-
-  // Demographic Subgroups for Bias Auditing (FR-4)
-  subgroups: {
-    gender: ["Male", "Female", "Non-Binary"],
-    ageGroup: ["18-29", "30-49", "50+"],
-    fitzpatrickSkinTone: ["Type I-II (Light)", "Type III-IV (Medium)", "Type V-VI (Dark)"],
-    lightingCondition: ["Controlled / Studio", "Harsh Glare / Direct Sun", "Low-Light / Ambient"]
   }
 };

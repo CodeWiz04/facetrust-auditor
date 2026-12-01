@@ -6,9 +6,9 @@
 import { api, describeApiError } from './api.js';
 import { renderDetCurve, renderDisparityChart, renderThresholdCurve } from './charts.js';
 import { APP_CONFIG } from './config.js';
-import { EVALUATION_TESTS } from './evaluations.js';
+import { EvaluationSuite } from './evaluations.js';
 import { Icons } from './icons.js';
-import { downloadCsvEvaluation } from './reports.js';
+import { buildEvidencePackage, downloadJson, downloadLatestRunExport, summarizePackage } from './reports.js';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, ch => ({
@@ -70,7 +70,11 @@ const LIVENESS_CUE_LABELS = {
 class AppController {
   constructor() {
     this.activeView = "dashboard";
-    this.evaluationResults = [];
+    // T1-T6 / T-final run against the backend (frontend/js/evaluations.js).
+    this.evalSuite = new EvaluationSuite({
+      toast: (text, kind) => this.showToast(text, kind),
+      onChange: () => this.updateTelemetryAndState()
+    });
     
     // FR-2: subject selected in the Embeddings view, and embedding metadata returned by
     // POST …/embed this session, keyed by image id (the upload response has no model fields).
@@ -104,9 +108,20 @@ class AppController {
 
     // Subscribe to API store updates
     api.subscribe(() => this.updateTelemetryAndState());
-    api.on('unauthorized', () => this.showAuthView('Your session has ended. Please sign in again.'));
+    api.on('unauthorized', () => {
+      this.evalSuite.reset();
+      this.showAuthView('Your session has ended. Please sign in again.');
+    });
     api.on('toast', ({ kind, text }) => this.showToast(text, kind));
-    api.on('connectivity', online => this.setOfflineBanner(!online));
+    api.on('connectivity', online => {
+      this.setOfflineBanner(!online);
+      if (!online) {
+        // Drop cached server state so nothing stale is presented as current.
+        this.auditStatus = null;
+        this.policy = null;
+        this.updateTelemetryAndState();
+      }
+    });
 
     await this.bootstrapSession();
   }
@@ -140,6 +155,18 @@ class AppController {
     if (!api.currentUser) return; // a 401 during refresh already switched to login
     this.switchView("dashboard");
     this.updateTelemetryAndState();
+    this.loadApiVersion();
+  }
+
+  async loadApiVersion() {
+    const el = document.getElementById('sidebar-api-version');
+    if (!el) return;
+    try {
+      const h = await api.getHealth({ quiet: true });
+      el.textContent = `${h.version ?? 'n/a'} (${h.environment ?? 'n/a'})`;
+    } catch {
+      el.textContent = 'unavailable';
+    }
   }
 
   showAuthView(message = '') {
@@ -225,7 +252,7 @@ class AppController {
     } catch {
       // Session is cleared locally either way.
     }
-    this.evaluationResults = [];
+    this.evalSuite.reset();
     this.setAuthMode('login');
     this.showAuthView();
     this.showToast('Signed out.', 'success');
@@ -376,7 +403,9 @@ class AppController {
     if (navItem?.classList.contains('perm-hidden')) viewId = "dashboard";
     this.activeView = viewId;
     document.querySelectorAll('.nav-item').forEach(el => {
-      el.classList.toggle('active', el.getAttribute('data-view') === viewId);
+      const active = el.getAttribute('data-view') === viewId;
+      el.classList.toggle('active', active);
+      if (active) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current');
     });
     document.querySelectorAll('.view-section').forEach(el => {
       el.classList.toggle('active', el.id === `view-${viewId}`);
@@ -403,7 +432,9 @@ class AppController {
     // Update Telemetry Header Status
     const backendStatusEl = document.getElementById('backend-status-pill');
     if (backendStatusEl) {
-      if (api.isBackendOnline) {
+      if (api.isBackendOnline === null) {
+        backendStatusEl.innerHTML = `<span class="status-dot warning"></span> Backend API: checking…`;
+      } else if (api.isBackendOnline) {
         backendStatusEl.innerHTML = `<span class="status-dot active"></span> Backend API: Online`;
       } else {
         backendStatusEl.innerHTML = `<span class="status-dot danger"></span> Backend API: Unreachable`;
@@ -436,23 +467,37 @@ class AppController {
 
     const auditBadge = document.getElementById('sidebar-audit-count');
     if (auditBadge) auditBadge.innerText = st ? st.entries : '–';
+
+    // PASS count over the cases actually run in this session (real API answers only).
+    const evalBadge = document.getElementById('sidebar-eval-count');
+    if (evalBadge) {
+      const runs = this.evalSuite.exportRecords();
+      evalBadge.innerText = runs.length ? `${runs.filter(r => r.status === 'PASS').length}/${runs.length}` : '–';
+    }
   }
 
   // --- View 1: Dashboard Overview ---
   renderDashboard() {
-    const subjects = api.localSubjects;
-    const grantedCount = subjects.filter(s => s.consent_status === "granted").length;
-    const withdrawnCount = subjects.filter(s => s.consent_status === "withdrawn").length;
-
-    const dSubjects = document.getElementById('dash-stat-subjects');
-    if (dSubjects) dSubjects.innerText = grantedCount;
-    const dWithdrawn = document.getElementById('dash-stat-withdrawn');
-    if (dWithdrawn) dWithdrawn.innerText = withdrawnCount;
+    this.loadSubjectCounts();
     this.loadDashboardAudit();
 
     this.loadPolicy();
     this.loadLatestResults();
     this.loadDashboardHistory();
+  }
+
+  // Dashboard subject cards: the server's `total` per consent status ('–' when unavailable).
+  async loadSubjectCounts() {
+    const show = async (elId, status) => {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      try {
+        el.innerText = await api.countSubjects(status, { quiet: true });
+      } catch {
+        el.innerText = '–';
+      }
+    };
+    await Promise.all([show('dash-stat-subjects', 'granted'), show('dash-stat-withdrawn', 'withdrawn')]);
   }
 
   // Dashboard audit cards: GET /audit/verify, then the last 5 events (admin/auditor only).
@@ -468,6 +513,8 @@ class AppController {
     }
     const st = await this.refreshAuditStatus();
     if (!st) {
+      if (dAudit) dAudit.innerText = '–';
+      if (dChain) { dChain.innerText = '–'; dChain.style.color = ''; }
       if (recentBox) recentBox.innerHTML = `<div style="font-size:12px; color:#FCA5A5;">Could not load the audit log.</div>`;
       return;
     }
@@ -1464,66 +1511,27 @@ class AppController {
     }
   }
 
-  // --- View 8: Evaluation Suite (T1-T6, T-final) ---
+  // --- View 8: Evaluation Suite (T1-T6, T-final) - every case calls the backend ---
   async runAllEvaluations() {
     if (!api.can('evaluation.run')) {
       this.showToast('Not permitted.', 'error');
       return;
     }
-    const container = document.getElementById('evaluation-results-list');
-    if (container) {
-      container.innerHTML = `<div style="padding:20px; text-align:center; color:#94A3B8;">Executing test fixtures...</div>`;
-    }
-
-    const results = [];
-    for (const test of EVALUATION_TESTS) {
-      try {
-        results.push(await test.run());
-      } catch (e) {
-        results.push({
-          id: test.id,
-          name: test.name,
-          expected: test.description,
-          actual: `Error: ${e?.code ? `${e.code}: ${e.message}` : 'test could not complete'}`,
-          evidence: { error_code: e?.code ?? null },
-          passed: false
-        });
-      }
-    }
-    this.evaluationResults = results;
-    this.renderEvaluationView();
+    this.switchView('evaluation');
+    await this.evalSuite.runAll();
   }
 
   renderEvaluationView() {
-    const container = document.getElementById('evaluation-results-list');
-    if (!container) return;
-
-    container.innerHTML = this.evaluationResults.map(t => `
-      <div style="background:#121722; border:1px solid ${t.passed ? '#243046' : 'rgba(239, 68, 68, 0.4)'}; border-radius:10px; padding:16px; margin-bottom:12px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-          <div style="display:flex; align-items:center; gap:8px;">
-            <span class="badge ${t.passed ? 'badge-success' : 'badge-danger'}">${t.id}</span>
-            <strong style="color:#F1F5F9; font-size:14px;">${t.name}</strong>
-          </div>
-          <span class="badge ${t.passed ? 'badge-success' : 'badge-danger'}">${t.passed ? 'PASS' : 'FAIL'}</span>
-        </div>
-        <div style="font-size:12px; color:#94A3B8; margin-bottom:6px;"><strong>Expected:</strong> ${t.expected}</div>
-        <div style="font-size:12px; color:#CBD5E1; margin-bottom:8px;"><strong>Actual:</strong> ${t.actual}</div>
-        <div style="background:#0B0E14; border:1px solid #1A2232; border-radius:6px; padding:8px 12px; font-family:var(--font-mono); font-size:11px; color:#64748B;">
-          Evidence: ${JSON.stringify(t.evidence)}
-        </div>
-      </div>
-    `).join('');
+    this.evalSuite.mount(document.getElementById('evaluation-suite-root'));
   }
 
   // --- View 9: Audit Trail & Hash Chain (server) ---
   renderAuditView() {
-    this.verifyAuditChain();
+    this.verifyServerChain();
     this.loadAuditEvents('latest');
-    this.renderDemoChain();
   }
 
-  async verifyAuditChain() {
+  async verifyServerChain() {
     const box = document.getElementById('audit-verify-box');
     if (box) { box.className = 'explain-box'; box.textContent = 'Verifying the server chain…'; }
     let st;
@@ -1613,36 +1621,6 @@ class AppController {
       </tr>`).join('');
   }
 
-  // LOCAL DEMO ONLY: in-browser simulated chain, kept in the clearly labelled demo box.
-  renderDemoChain() {
-    const tbody = document.getElementById('audit-demo-body');
-    if (!tbody) return;
-    tbody.innerHTML = api.localAuditLog.map(e => `
-      <tr>
-        <td>#${e.seq}</td>
-        <td>${escapeHtml(e.event)}</td>
-        <td style="font-family:var(--font-mono); font-size:10px;">${escapeHtml(shortHash(e.prev_hash, 14))}</td>
-        <td style="font-family:var(--font-mono); font-size:10px;">${escapeHtml(shortHash(e.entry_hash, 14))}</td>
-        <td><button type="button" class="btn btn-secondary btn-sm" onclick="window.app.tamperDemoEntry(${e.seq})">Simulate tamper (demo)</button></td>
-      </tr>`).join('');
-    this.verifyDemoChain();
-  }
-
-  tamperDemoEntry(seq) {
-    api.tamperLogEntry(seq);
-    this.renderDemoChain();
-  }
-
-  verifyDemoChain() {
-    const box = document.getElementById('audit-demo-status');
-    if (!box) return;
-    const st = api.verifyAuditChain();
-    box.className = `explain-box ${st.valid ? 'success' : 'danger'}`;
-    box.textContent = st.valid
-      ? `Demo chain intact (${st.checked_count} made-up entries).`
-      : `Demo chain broken at seq #${st.broken_at_seq}: ${st.reason}`;
-  }
-
   // --- View 10: Reports (server) ---
   renderReportsView() {
     // Preview is loaded on demand.
@@ -1678,8 +1656,38 @@ class AppController {
     }
   }
 
-  exportCsv() {
-    downloadCsvEvaluation(this.evaluationResults);
+  /** Evidence package: backend responses + this session's evaluation results (reports.js). */
+  async downloadEvidencePackage() {
+    const btn = document.getElementById('report-package-btn');
+    const list = document.getElementById('report-package-summary');
+    btn.disabled = true;
+    list.innerHTML = '<li>Collecting server data…</li>';
+    try {
+      const params = this.reportParams();
+      const pkg = await buildEvidencePackage({
+        auditTail: params.audit_tail,
+        runId: params.run_id,
+        evaluationResults: this.evalSuite.exportRecords()
+      });
+      list.innerHTML = summarizePackage(pkg).map(p =>
+        `<li><span class="badge ${p.ok ? 'badge-success' : 'badge-danger'}">${p.ok ? 'ok' : 'error'}</span>
+          <strong>${escapeHtml(p.label)}:</strong> ${escapeHtml(p.text)}</li>`).join('');
+      downloadJson(pkg, `facetrust-evidence-package-${Date.now()}.json`);
+    } catch (e) {
+      list.innerHTML = `<li style="color:#FCA5A5;">${escapeHtml(describeApiError(e))}</li>`;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async downloadLatestRun(kind, format) {
+    try {
+      const filename = await downloadLatestRunExport(kind, format);
+      if (filename) this.showToast(`Downloaded ${filename}.`, 'success');
+      else this.showToast(`No ${kind === 'threshold' ? 'threshold' : 'subgroup'} run exists yet.`, 'error');
+    } catch {
+      // error toast already shown by the API client
+    }
   }
 
   // --- View 11: Policy (GET/PATCH /policy admin; history admin + auditor) ---
@@ -1885,7 +1893,14 @@ class AppController {
   openRegisterModal() {
     const err = document.getElementById('reg-error');
     if (err) err.hidden = true;
+    // Default the consent date to today (local); the server rejects future dates.
+    const dateEl = document.getElementById('reg-consent-date');
+    if (dateEl && !dateEl.value) {
+      const d = new Date();
+      dateEl.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
     document.getElementById('modal-register-subject')?.classList.add('active');
+    document.getElementById('reg-subject-code')?.focus();
   }
 
   async submitRegisterSubject() {

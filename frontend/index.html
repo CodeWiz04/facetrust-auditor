@@ -67,14 +67,14 @@
 
       <div class="telemetry-pills">
         <div class="telemetry-pill" id="backend-status-pill">
-          <span class="status-dot warning"></span> Security Engine: Active (Lab Mode)
+          <span class="status-dot warning"></span> Backend API: checking…
         </div>
         <div class="telemetry-pill" title="Cryptographic Config Hash (engine/hashing.py)">
           <span style="color: var(--accent-amber);">CFG:</span>
-          <span id="config-hash-pill" style="color: var(--text-primary);">sha256:...</span>
+          <span id="config-hash-pill" style="color: var(--text-primary);">–</span>
         </div>
         <div class="telemetry-pill" id="audit-chain-pill" title="Append-Only Tamper-Evident Hash Chain">
-          <span class="status-dot active"></span> Chain Valid (6 blocks)
+          <span class="status-dot warning"></span> Audit chain: not checked
         </div>
       </div>
 
@@ -84,7 +84,7 @@
           <span id="header-user-role" class="role-btn active"></span>
         </div>
         <button type="button" class="btn btn-secondary btn-sm" id="logout-btn">Log out</button>
-        <button class="btn btn-primary btn-sm" data-perm="evaluation.run" onclick="window.app.runAllEvaluations()" title="Run Mandatory Evaluation Cases T1-T6">
+        <button type="button" class="btn btn-primary btn-sm" data-perm="evaluation.run" onclick="window.app.runAllEvaluations()" title="Run Mandatory Evaluation Cases T1-T6">
           <span data-icon="play"></span> Run Tests
         </button>
       </div>
@@ -97,99 +97,98 @@
         <div>
           <div class="nav-group">
             <div class="nav-group-title">Workbench</div>
-            <div class="nav-item active" data-view="dashboard">
-              <div class="nav-item-content">
+            <button type="button" class="nav-item active" data-view="dashboard">
+              <span class="nav-item-content">
                 <span class="nav-icon" data-icon="activity"></span>
                 <span>System Overview</span>
-              </div>
-            </div>
-            <div class="nav-item" data-view="dataset">
-              <div class="nav-item-content">
+              </span>
+            </button>
+            <button type="button" class="nav-item" data-view="dataset">
+              <span class="nav-item-content">
                 <span class="nav-icon" data-icon="database"></span>
                 <span>Consented Dataset (FR-1)</span>
-              </div>
+              </span>
               <span class="nav-badge" id="sidebar-subject-count">–</span>
-            </div>
-            <div class="nav-item" data-view="embeddings">
-              <div class="nav-item-content">
+            </button>
+            <button type="button" class="nav-item" data-view="embeddings">
+              <span class="nav-item-content">
                 <span class="nav-icon" data-icon="fingerprint"></span>
                 <span>Biometric Vectors (FR-2)</span>
-              </div>
-            </div>
+              </span>
+            </button>
           </div>
 
           <div class="nav-group">
             <div class="nav-group-title">Security Lab</div>
-            <div class="nav-item" data-view="threshold">
-              <div class="nav-item-content">
+            <button type="button" class="nav-item" data-view="threshold">
+              <span class="nav-item-content">
                 <span class="nav-icon" data-icon="sliders"></span>
                 <span>Threshold Tuning (FR-3)</span>
-              </div>
-            </div>
-            <div class="nav-item" data-view="subgroups">
-              <div class="nav-item-content">
+              </span>
+            </button>
+            <button type="button" class="nav-item" data-view="subgroups">
+              <span class="nav-item-content">
                 <span class="nav-icon" data-icon="users"></span>
                 <span>Demographic Bias (FR-4)</span>
-              </div>
-            </div>
-            <div class="nav-item" data-view="liveness">
-              <div class="nav-item-content">
+              </span>
+            </button>
+            <button type="button" class="nav-item" data-view="liveness">
+              <span class="nav-item-content">
                 <span class="nav-icon" data-icon="crosshair"></span>
                 <span>Liveness & PAD (FR-5)</span>
-              </div>
-            </div>
+              </span>
+            </button>
           </div>
 
           <div class="nav-group">
             <div class="nav-group-title">Compliance & Auditing</div>
-            <div class="nav-item" data-view="deletion">
-              <div class="nav-item-content">
+            <button type="button" class="nav-item" data-view="deletion">
+              <span class="nav-item-content">
                 <span class="nav-icon" data-icon="trash2"></span>
                 <span>Privacy Deletion (FR-6)</span>
-              </div>
-            </div>
-            <div class="nav-item" data-view="evaluation">
-              <div class="nav-item-content">
+              </span>
+            </button>
+            <button type="button" class="nav-item" data-view="evaluation">
+              <span class="nav-item-content">
                 <span class="nav-icon" data-icon="checkCircle"></span>
                 <span>Evaluation Suite (T1-T6)</span>
-              </div>
-              <span class="badge badge-success" style="font-size: 10px;">7/7</span>
-            </div>
-            <div class="nav-item" data-view="audit" data-perm="audit.read">
-              <div class="nav-item-content">
+              </span>
+              <span class="nav-badge" id="sidebar-eval-count" title="Evaluation cases passed this session">–</span>
+            </button>
+            <button type="button" class="nav-item" data-view="audit" data-perm="audit.read">
+              <span class="nav-item-content">
                 <span class="nav-icon" data-icon="link"></span>
                 <span>Audit Hash Chain</span>
-              </div>
-              <span class="nav-badge" id="sidebar-audit-count">6</span>
-            </div>
-            <div class="nav-item" data-view="reports" data-perm="reports.read">
-              <div class="nav-item-content">
+              </span>
+              <span class="nav-badge" id="sidebar-audit-count">–</span>
+            </button>
+            <button type="button" class="nav-item" data-view="reports" data-perm="reports.read">
+              <span class="nav-item-content">
                 <span class="nav-icon" data-icon="fileText"></span>
                 <span>Sanitized Reports</span>
-              </div>
-            </div>
+              </span>
+            </button>
           </div>
 
           <div class="nav-group">
             <div class="nav-group-title">Administration</div>
-            <div class="nav-item" data-view="policy" data-perm="policy.read">
-              <div class="nav-item-content">
+            <button type="button" class="nav-item" data-view="policy" data-perm="policy.read">
+              <span class="nav-item-content">
                 <span class="nav-icon" data-icon="lock"></span>
                 <span>Policy & Tunables</span>
-              </div>
-            </div>
-            <div class="nav-item" data-view="users" data-perm="users.manage">
-              <div class="nav-item-content">
+              </span>
+            </button>
+            <button type="button" class="nav-item" data-view="users" data-perm="users.manage">
+              <span class="nav-item-content">
                 <span class="nav-icon" data-icon="users"></span>
                 <span>Users</span>
-              </div>
-            </div>
+              </span>
+            </button>
           </div>
         </div>
 
         <div style="padding: 12px 10px; border-top: 1px solid var(--border-subtle); font-size: 11px; color: var(--text-tertiary);">
-          <div>Engine Version: <strong style="color: var(--text-secondary);">v0.1.0</strong></div>
-          <div>Cryptographic Mode: <strong style="color: var(--accent-emerald);">AES-Fernet</strong></div>
+          <div>API version (GET /health): <strong style="color: var(--text-secondary);" id="sidebar-api-version">–</strong></div>
         </div>
       </aside>
 
@@ -217,7 +216,7 @@
               </p>
             </div>
             <div class="section-actions">
-              <button class="btn btn-secondary btn-sm" onclick="window.print()">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="window.print()">
                 <span data-icon="download"></span> Print Report
               </button>
             </div>
@@ -226,23 +225,23 @@
           <div class="grid-4" style="margin-bottom: 20px;">
             <div class="stat-card">
               <div class="stat-label">Active Consented Subjects <span data-icon="users"></span></div>
-              <div class="stat-value" id="dash-stat-subjects">4</div>
-              <div class="stat-meta" style="color: var(--accent-emerald);">All subjects verified with ISO-8601 consent</div>
+              <div class="stat-value" id="dash-stat-subjects">–</div>
+              <div class="stat-meta" style="color: var(--text-tertiary);">consent_status = granted (GET /dataset/subjects)</div>
             </div>
             <div class="stat-card">
-              <div class="stat-label">Withdrawn / Zeroized <span data-icon="trash2"></span></div>
-              <div class="stat-value" id="dash-stat-withdrawn">1</div>
-              <div class="stat-meta" style="color: var(--text-tertiary);">Cryptographically tombstoned (FR-6)</div>
+              <div class="stat-label">Consent Withdrawn <span data-icon="trash2"></span></div>
+              <div class="stat-value" id="dash-stat-withdrawn">–</div>
+              <div class="stat-meta" style="color: var(--text-tertiary);">consent_status = withdrawn (GET /dataset/subjects)</div>
             </div>
             <div class="stat-card">
               <div class="stat-label">Audit Chain Events <span data-icon="link"></span></div>
-              <div class="stat-value" id="dash-stat-audit">6</div>
-              <div class="stat-meta" style="color: var(--accent-cyan);">Append-only SHA-256 blocks</div>
+              <div class="stat-value" id="dash-stat-audit">–</div>
+              <div class="stat-meta" style="color: var(--text-tertiary);">entries reported by GET /audit/verify</div>
             </div>
             <div class="stat-card">
               <div class="stat-label">Cryptographic Integrity <span data-icon="shield"></span></div>
-              <div class="stat-value" id="dash-stat-chain" style="color: var(--accent-emerald);">100% INTACT</div>
-              <div class="stat-meta" style="color: var(--accent-emerald);">Zero broken sequence links</div>
+              <div class="stat-value" id="dash-stat-chain">–</div>
+              <div class="stat-meta" style="color: var(--text-tertiary);">chain_ok from GET /audit/verify</div>
             </div>
           </div>
 
@@ -253,7 +252,7 @@
                 <span class="card-tag">GET /threshold/policy</span>
               </div>
               <div id="dash-policy-box" style="font-size: 12px; color: var(--text-secondary);">Loading…</div>
-              <button class="btn btn-secondary btn-sm" style="margin-top: 12px;" onclick="window.app.switchView('threshold')">
+              <button type="button" class="btn btn-secondary btn-sm" style="margin-top: 12px;" onclick="window.app.switchView('threshold')">
                 Open Threshold Tuning →
               </button>
             </div>
@@ -265,7 +264,7 @@
               </div>
               <div id="dash-recent-audit"></div>
               <div style="margin-top: 14px;">
-                <button class="btn btn-secondary btn-sm" onclick="window.app.switchView('audit')">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="window.app.switchView('audit')">
                   Inspect Cryptographic Hash Chain →
                 </button>
               </div>
@@ -351,7 +350,7 @@
               </p>
             </div>
             <div class="section-actions">
-              <button class="btn btn-primary btn-sm" data-perm="subject.write" onclick="window.app.openRegisterModal()">
+              <button type="button" class="btn btn-primary btn-sm" data-perm="subject.write" onclick="window.app.openRegisterModal()">
                 + Register Consented Subject
               </button>
             </div>
@@ -395,7 +394,7 @@
               <div class="dropzone" id="image-upload-dropzone" role="button" tabindex="0"
                    aria-label="Choose a face image to upload"
                    onclick="document.getElementById('hidden-file-input').click()">
-                <input type="file" id="hidden-file-input" style="display: none;" accept="image/png, image/jpeg">
+                <input type="file" id="hidden-file-input" style="display: none;" accept="image/png, image/jpeg" aria-label="Face image file">
                 <div class="dropzone-icon" data-icon="camera"></div>
                 <div style="font-weight: 600; font-size: 13px; color: var(--text-primary); margin-bottom: 4px;">
                   Click or Drop Face Image to Upload
@@ -894,20 +893,14 @@
             <div>
               <h1 class="section-title"><span data-icon="checkCircle"></span> Mandatory Evaluation Test Suite</h1>
               <p class="section-subtitle">
-                Automated execution of test cases T1 through T6 and T-final as mandated by Page 3 of the project specification.
+                T1-T6 and T-final run against the live backend. Every result, id and hash below is the server's answer;
+                the browser only compares it with the expected outcome.
               </p>
-            </div>
-            <div class="section-actions">
-              <button class="btn btn-secondary btn-sm" onclick="window.app.exportCsv()">
-                <span data-icon="download"></span> Export CSV Results
-              </button>
-              <button class="btn btn-primary btn-sm" data-perm="evaluation.run" onclick="window.app.runAllEvaluations()">
-                <span data-icon="refreshCw"></span> Re-Run All Tests
-              </button>
             </div>
           </div>
 
-          <div id="evaluation-results-list"></div>
+          <!-- Rendered by EvaluationSuite (js/evaluations.js) -->
+          <div id="evaluation-suite-root"></div>
         </section>
 
         <!-- ================= VIEW 9: AUDIT CHAIN ================= -->
@@ -920,7 +913,7 @@
               </p>
             </div>
             <div class="section-actions">
-              <button type="button" class="btn btn-primary btn-sm" onclick="window.app.verifyAuditChain()">
+              <button type="button" class="btn btn-primary btn-sm" onclick="window.app.verifyServerChain()">
                 <span data-icon="shield"></span> Verify chain (server)
               </button>
             </div>
@@ -969,20 +962,14 @@
             </div>
           </div>
 
-          <details class="card demo-box">
-            <summary class="card-title" style="cursor: pointer;">Local demo (not real data): tamper simulation</summary>
-            <p style="font-size: 12px; color: var(--accent-amber); margin: 10px 0;">
-              Everything in this box runs only in your browser on a made-up chain. It does not read or change the server's audit log.
-            </p>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="window.app.verifyDemoChain()">Verify demo chain</button>
-            <div id="audit-demo-status" class="explain-box" style="margin: 10px 0;"></div>
-            <div class="table-container">
-              <table class="data-table">
-                <thead><tr><th>Seq</th><th>Event</th><th>prev_hash</th><th>entry_hash</th><th></th></tr></thead>
-                <tbody id="audit-demo-body"></tbody>
-              </table>
-            </div>
-          </details>
+          <div class="explain-box" style="margin-top: 16px;">
+            <strong>How tamper detection is demonstrated:</strong> the browser never re-computes or edits the chain.
+            "Verify chain (server)" calls <code>GET /audit/verify</code>, which recomputes every <code>entry_hash</code> on the
+            server and reports the first broken entry. Tamper detection itself is demonstrated outside the browser with
+            <code>python scripts/verify_audit_chain.py</code> (run against a test copy of the database after editing a row)
+            and the backend tests <code>pytest -q tests/test_backend_audit.py</code>
+            (<code>test_tampering_with_an_entry_breaks_the_chain</code>).
+          </div>
         </section>
 
         <!-- ================= VIEW 10: REPORTS ================= -->
@@ -1020,6 +1007,28 @@
                 <span data-icon="download"></span> Download CSV
               </button>
             </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">Evidence Package</div>
+              <span class="card-tag">server data + this session's evaluation results</span>
+            </div>
+            <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 10px;">
+              Bundles <code>GET /reports/json</code> (with the options above), the latest threshold and subgroup runs,
+              <code>GET /audit/verify</code> and any cases run in the Evaluation view. Sections the server refuses are
+              recorded with their error code, never filled in.
+            </p>
+            <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+              <button type="button" class="btn btn-primary btn-sm" id="report-package-btn" onclick="window.app.downloadEvidencePackage()">
+                <span data-icon="download"></span> Build &amp; download package (JSON)
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="window.app.downloadLatestRun('threshold', 'json')">Latest threshold run · JSON</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="window.app.downloadLatestRun('threshold', 'csv')">Latest threshold run · CSV</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="window.app.downloadLatestRun('subgroups', 'json')">Latest subgroup run · JSON</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="window.app.downloadLatestRun('subgroups', 'csv')">Latest subgroup run · CSV</button>
+            </div>
+            <ul id="report-package-summary" class="reason-list" role="status" aria-live="polite" style="margin-top: 10px;"></ul>
           </div>
 
           <div class="card">
@@ -1110,16 +1119,16 @@
     <div class="modal-card">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
         <h3 style="font-size: 16px; font-weight: 700; color: #F1F5F9;">Register Consented Subject (FR-1)</h3>
-        <button class="btn btn-secondary btn-sm modal-close-btn">✕</button>
+        <button type="button" class="btn btn-secondary btn-sm modal-close-btn" aria-label="Close">✕</button>
       </div>
       <div class="form-group">
         <label class="form-label" for="reg-subject-code">Subject Identifier / Code</label>
-        <input type="text" id="reg-subject-code" class="form-input" placeholder="e.g. SUB-TAYLOR-SWIFT" required>
+        <input type="text" id="reg-subject-code" class="form-input" placeholder="e.g. SUB-0001" required>
         <div class="form-hint">Must match regex: <code>^[A-Za-z0-9_-]{3,64}$</code></div>
       </div>
       <div class="form-group">
         <label class="form-label" for="reg-consent-date">Consent Date (ISO-8601)</label>
-        <input type="date" id="reg-consent-date" class="form-input" value="2026-11-16" required>
+        <input type="date" id="reg-consent-date" class="form-input" required>
         <div class="form-hint">Must be past or present date</div>
       </div>
       <div class="form-group">
@@ -1132,12 +1141,12 @@
       </div>
       <div class="form-group">
         <label class="form-label" for="reg-group">Demographic Subgroup Label</label>
-        <input type="text" id="reg-group" class="form-input" placeholder="e.g. female_18-29_type2" value="female_18-29_type2">
+        <input type="text" id="reg-group" class="form-input" placeholder="e.g. female_18-29_type2">
       </div>
       <div id="reg-error" class="explain-box danger" role="alert" hidden></div>
       <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
-        <button class="btn btn-secondary btn-sm modal-close-btn">Cancel</button>
-        <button class="btn btn-primary btn-sm" onclick="window.app.submitRegisterSubject()">
+        <button type="button" class="btn btn-secondary btn-sm modal-close-btn">Cancel</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="window.app.submitRegisterSubject()">
           Sign Consent & Register
         </button>
       </div>
