@@ -6,9 +6,8 @@
 import { api, describeApiError } from './api.js';
 import { renderDetCurve, renderDisparityChart, renderThresholdCurve } from './charts.js';
 import { APP_CONFIG } from './config.js';
-import { EVALUATION_TESTS } from './evaluations.js';
+import { EvaluationSuite } from './evaluations.js';
 import { Icons } from './icons.js';
-import { downloadCsvEvaluation } from './reports.js';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, ch => ({
@@ -70,7 +69,8 @@ const LIVENESS_CUE_LABELS = {
 class AppController {
   constructor() {
     this.activeView = "dashboard";
-    this.evaluationResults = [];
+    // T1-T6 / T-final run against the backend (frontend/js/evaluations.js).
+    this.evalSuite = new EvaluationSuite({ toast: (text, kind) => this.showToast(text, kind) });
     
     // FR-2: subject selected in the Embeddings view, and embedding metadata returned by
     // POST …/embed this session, keyed by image id (the upload response has no model fields).
@@ -104,7 +104,10 @@ class AppController {
 
     // Subscribe to API store updates
     api.subscribe(() => this.updateTelemetryAndState());
-    api.on('unauthorized', () => this.showAuthView('Your session has ended. Please sign in again.'));
+    api.on('unauthorized', () => {
+      this.evalSuite.reset();
+      this.showAuthView('Your session has ended. Please sign in again.');
+    });
     api.on('toast', ({ kind, text }) => this.showToast(text, kind));
     api.on('connectivity', online => this.setOfflineBanner(!online));
 
@@ -225,7 +228,7 @@ class AppController {
     } catch {
       // Session is cleared locally either way.
     }
-    this.evaluationResults = [];
+    this.evalSuite.reset();
     this.setAuthMode('login');
     this.showAuthView();
     this.showToast('Signed out.', 'success');
@@ -1464,56 +1467,18 @@ class AppController {
     }
   }
 
-  // --- View 8: Evaluation Suite (T1-T6, T-final) ---
+  // --- View 8: Evaluation Suite (T1-T6, T-final) - every case calls the backend ---
   async runAllEvaluations() {
     if (!api.can('evaluation.run')) {
       this.showToast('Not permitted.', 'error');
       return;
     }
-    const container = document.getElementById('evaluation-results-list');
-    if (container) {
-      container.innerHTML = `<div style="padding:20px; text-align:center; color:#94A3B8;">Executing test fixtures...</div>`;
-    }
-
-    const results = [];
-    for (const test of EVALUATION_TESTS) {
-      try {
-        results.push(await test.run());
-      } catch (e) {
-        results.push({
-          id: test.id,
-          name: test.name,
-          expected: test.description,
-          actual: `Error: ${e?.code ? `${e.code}: ${e.message}` : 'test could not complete'}`,
-          evidence: { error_code: e?.code ?? null },
-          passed: false
-        });
-      }
-    }
-    this.evaluationResults = results;
-    this.renderEvaluationView();
+    this.switchView('evaluation');
+    await this.evalSuite.runAll();
   }
 
   renderEvaluationView() {
-    const container = document.getElementById('evaluation-results-list');
-    if (!container) return;
-
-    container.innerHTML = this.evaluationResults.map(t => `
-      <div style="background:#121722; border:1px solid ${t.passed ? '#243046' : 'rgba(239, 68, 68, 0.4)'}; border-radius:10px; padding:16px; margin-bottom:12px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-          <div style="display:flex; align-items:center; gap:8px;">
-            <span class="badge ${t.passed ? 'badge-success' : 'badge-danger'}">${t.id}</span>
-            <strong style="color:#F1F5F9; font-size:14px;">${t.name}</strong>
-          </div>
-          <span class="badge ${t.passed ? 'badge-success' : 'badge-danger'}">${t.passed ? 'PASS' : 'FAIL'}</span>
-        </div>
-        <div style="font-size:12px; color:#94A3B8; margin-bottom:6px;"><strong>Expected:</strong> ${t.expected}</div>
-        <div style="font-size:12px; color:#CBD5E1; margin-bottom:8px;"><strong>Actual:</strong> ${t.actual}</div>
-        <div style="background:#0B0E14; border:1px solid #1A2232; border-radius:6px; padding:8px 12px; font-family:var(--font-mono); font-size:11px; color:#64748B;">
-          Evidence: ${JSON.stringify(t.evidence)}
-        </div>
-      </div>
-    `).join('');
+    this.evalSuite.mount(document.getElementById('evaluation-suite-root'));
   }
 
   // --- View 9: Audit Trail & Hash Chain (server) ---
@@ -1676,10 +1641,6 @@ class AppController {
     } catch {
       // error toast already shown by the API client
     }
-  }
-
-  exportCsv() {
-    downloadCsvEvaluation(this.evaluationResults);
   }
 
   // --- View 11: Policy (GET/PATCH /policy admin; history admin + auditor) ---

@@ -894,20 +894,14 @@
             <div>
               <h1 class="section-title"><span data-icon="checkCircle"></span> Mandatory Evaluation Test Suite</h1>
               <p class="section-subtitle">
-                Automated execution of test cases T1 through T6 and T-final as mandated by Page 3 of the project specification.
+                T1-T6 and T-final run against the live backend. Every result, id and hash below is the server's answer;
+                nothing is simulated in the browser.
               </p>
-            </div>
-            <div class="section-actions">
-              <button class="btn btn-secondary btn-sm" onclick="window.app.exportCsv()">
-                <span data-icon="download"></span> Export CSV Results
-              </button>
-              <button class="btn btn-primary btn-sm" data-perm="evaluation.run" onclick="window.app.runAllEvaluations()">
-                <span data-icon="refreshCw"></span> Re-Run All Tests
-              </button>
             </div>
           </div>
 
-          <div id="evaluation-results-list"></div>
+          <!-- Rendered by EvaluationSuite (js/evaluations.js) -->
+          <div id="evaluation-suite-root"></div>
         </section>
 
         <!-- ================= VIEW 9: AUDIT CHAIN ================= -->
