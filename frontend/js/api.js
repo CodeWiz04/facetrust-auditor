@@ -317,6 +317,11 @@ class ApiClient {
     return this.localSubjects;
   }
 
+  /** GET /dataset/subjects/{id} -> SubjectResponse (404 NOT-FOUND once deleted) */
+  async getSubject(subjectId, opts = {}) {
+    return this.request('GET', `/dataset/subjects/${encodeURIComponent(subjectId)}`, opts);
+  }
+
   async createSubject(payload, opts = {}) {
     const created = await this.request('POST', '/dataset/subjects', { json: payload, ...opts });
     await this.refreshSubjects();
