@@ -663,7 +663,7 @@ export class EvaluationSuite {
           <div class="filter-row">
             <div class="form-group">
               <label class="form-label" for="ev-model-name">Model name (T1, T5)</label>
-              <input type="text" class="form-input" id="ev-model-name" value="${DEFAULT_MODEL}" pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}">
+              <input type="text" class="form-input" id="ev-model-name" value="${DEFAULT_MODEL}" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}">
             </div>
             <div class="form-group">
               <label class="form-label" for="ev-t2-run-id">T2 threshold run_id (optional)</label>

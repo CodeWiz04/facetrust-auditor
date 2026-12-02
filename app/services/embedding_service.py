@@ -128,10 +128,9 @@ def embed_subject_image(
             limits=config["limits"],
             claimed_name=image.original_filename,
         )
-        backend = _build_backend()
-        decision, vector = extract_embedding(validated, backend, cfg_hash)
-        if vector is None:
-            _raise_rejection(decision)
+        vector, model_name, model_version, dim = extract_and_encrypt_image_embedding(
+            validated, cfg_hash
+        )
     except EngineError as exc:
         _audit_rejection(exc.code, cfg_hash)
         raise
@@ -140,19 +139,19 @@ def embed_subject_image(
         select(BiometricEmbedding).where(BiometricEmbedding.image_id == image_id)
     )
     if row:
-        row.encrypted_embedding = encrypt_embedding(vector.tolist())
-        row.model_name = backend.name
-        row.model_version = backend.version
-        row.vector_dim = backend.dim
+        row.encrypted_embedding = encrypt_embedding(vector)
+        row.model_name = model_name
+        row.model_version = model_version
+        row.vector_dim = dim
     else:
         row = BiometricEmbedding(
             id=str(uuid.uuid4()),
             image_id=image_id,
             subject_id=subject_id,
-            model_name=backend.name,
-            model_version=backend.version,
-            encrypted_embedding=encrypt_embedding(vector.tolist()),
-            vector_dim=backend.dim,
+            model_name=model_name,
+            model_version=model_version,
+            encrypted_embedding=encrypt_embedding(vector),
+            vector_dim=dim,
         )
         db.add(row)
     db.flush()

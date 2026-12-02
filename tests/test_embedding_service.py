@@ -295,6 +295,30 @@ def test_withdrawn_subject_cannot_be_embedded(admin_api, monkeypatch):
     assert _audit("EMBEDDING_CREATED") == []
 
 
+def test_embed_endpoint_uses_fallback_when_backend_unavailable(admin_api, monkeypatch):
+    monkeypatch.setattr(
+        "app.services.embedding_service.FaceRecognitionBackend", _backend_unavailable
+    )
+    subject_id = _create_subject(admin_api, "sub_embed_fallback")
+    up = _upload(admin_api, subject_id)
+    assert up.status_code == 201, up.text
+    image_id = up.json()["id"]
+
+    ok = _embed(admin_api, subject_id, image_id)
+    assert ok.status_code == 200, ok.text
+    body = ok.json()
+    assert body["model_name"] == "pixel-descriptor-fallback"
+    assert body["vector_dim"] == 128
+
+    created = _audit("EMBEDDING_CREATED")
+    assert len(created) == 1
+    payload = json.loads(created[0].payload_json)
+    assert payload["image_id"] == image_id
+    assert payload["model_name"] == "pixel-descriptor-fallback"
+    assert payload["vector_dim"] == 128
+    _assert_no_vector(payload)
+
+
 def test_embed_endpoint_writes_created_and_rejected_audit_events(admin_api, monkeypatch):
     monkeypatch.setattr(
         "app.services.embedding_service.FaceRecognitionBackend", _backend_unavailable
