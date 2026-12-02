@@ -1,0 +1,16 @@
+# Optional dependencies for real biometric face embeddings.
+# Do not add this file to the normal install; it is only for controlled
+# environments that have consented face data and an approved model backend.
+#
+# Install with:
+#   python -m pip install -r requirements-real-embeddings.txt
+#
+# Select the backend with:
+#   FACE_EMBEDDING_BACKEND=dlib       (default, face_recognition/dlib)
+#   FACE_EMBEDDING_BACKEND=deepface   (Facenet 128-d)
+#
+# Without these packages, the app keeps working with the explicit
+# pixel-descriptor fallback and no biometric vector is produced.
+
+deepface==0.0.79
+face_recognition==1.3.0 ; python_version < "3.12"
