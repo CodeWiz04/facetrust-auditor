@@ -82,8 +82,10 @@ def embed_subject_image(
     actor_role: str | None = None,
     ip: str | None = None,
 ) -> dict:
-    """Extract and persist dlib embedding metadata for a stored subject image.
+    """Extract and persist embedding metadata for a stored subject image.
 
+    Uses the same backend-selection and pixel-descriptor fallback as upload, so
+    an explicit re-embed succeeds when dlib/face_recognition is not installed.
     Fail-closed on consent: only subjects whose consent is GRANTED are embedded.
     Every accepted/rejected attempt writes an EMBEDDING_CREATED/EMBEDDING_REJECTED
     audit event. Audit payloads never contain vectors.
