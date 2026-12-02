@@ -43,6 +43,12 @@ def _build_backend():
     Availability failures are handled by the caller's existing fallback path.
     """
     selected = os.getenv("FACE_EMBEDDING_BACKEND", "dlib").strip().lower()
+    if selected in {"pixel", "pixel-descriptor"}:
+        # Explicit opt-in for synthetic data (tests, evaluation suite). Real face
+        # detectors correctly reject synthetic pixel patterns, so synthetic runs
+        # must not depend on whether dlib happens to be installed. Reported as
+        # "unavailable" so the caller's labelled fallback path handles it.
+        raise EngineError("EMB-BACKEND-UNAVAILABLE", "pixel-descriptor backend selected")
     if selected in {"dlib", "face_recognition"}:
         return FaceRecognitionBackend()
     if selected in {"deepface", "facenet"}:

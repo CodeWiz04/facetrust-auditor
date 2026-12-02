@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from io import BytesIO
 import warnings
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageFile, ImageOps, UnidentifiedImageError
 
 from .errors import EngineError
 from .hashing import hash_input
@@ -73,6 +73,11 @@ def validate_image(data: bytes, limits: dict, claimed_name: str | None = None) -
         ext = claimed_name[dot:].lower() if dot != -1 else ""
         if _EXT_TO_TYPE.get(ext) != detected:
             raise EngineError("FILE-TYPE-INVALID", f"input_ref={ref} extension/content mismatch")
+
+    # Fail closed on truncated data. Importing face_recognition silently sets this
+    # Pillow global to True, which would let corrupt uploads through, so it is
+    # pinned here at validation time rather than once at import time.
+    ImageFile.LOAD_TRUNCATED_IMAGES = False
 
     try:
         with warnings.catch_warnings():

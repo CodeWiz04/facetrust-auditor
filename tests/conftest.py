@@ -23,6 +23,9 @@ os.environ["LOGIN_MAX_FAILED_ATTEMPTS"] = "3"
 os.environ["LOGIN_RATE_LIMIT"] = "5"
 os.environ["REGISTER_RATE_LIMIT"] = "20"
 os.environ["AUTO_CREATE_TABLES"] = "true"
+# Tests upload synthetic images, which a real face detector rejects. Use the
+# labelled pixel-descriptor backend so results do not depend on dlib being installed.
+os.environ["FACE_EMBEDDING_BACKEND"] = "pixel"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
