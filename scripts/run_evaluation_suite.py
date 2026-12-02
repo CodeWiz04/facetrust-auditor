@@ -51,6 +51,10 @@ os.environ.setdefault("BIOMETRIC_ENCRYPTION_KEY", TEST_KEY)
 os.environ.setdefault("BCRYPT_ROUNDS", "4")
 os.environ.setdefault("AUTO_CREATE_TABLES", "true")
 os.environ.setdefault("TRUST_PROXY_HEADERS", "false")
+# The suite's fixtures are synthetic pixel patterns, which a real face detector
+# rejects. Select the labelled fallback explicitly so the suite is reproducible
+# with or without dlib; export FACE_EMBEDDING_BACKEND=dlib to override.
+os.environ.setdefault("FACE_EMBEDDING_BACKEND", "pixel")
 os.environ.setdefault("BOOTSTRAP_FIRST_USER_ADMIN", "true")
 
 # App modules are imported inside main() AFTER DATABASE_URL / STORAGE_DIR are

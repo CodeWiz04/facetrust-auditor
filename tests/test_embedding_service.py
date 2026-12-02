@@ -17,6 +17,14 @@ from engine.policy import load_default_config
 CFG_HASH = "a" * 64
 
 
+@pytest.fixture(autouse=True)
+def _select_dlib_backend(monkeypatch):
+    """These tests exercise backend selection through fakes patched over
+    FaceRecognitionBackend, so they opt back into the default 'dlib' choice that
+    tests/conftest.py overrides with the synthetic 'pixel' backend."""
+    monkeypatch.setenv("FACE_EMBEDDING_BACKEND", "dlib")
+
+
 class FakeDlibBackend:
     name = "dlib-resnet-128d"
     version = "test-dlib"

@@ -114,3 +114,19 @@ def test_rejection_detail_references_input_hash_but_not_content():
     assert "sha256:" in ei.value.detail
     assert "SECRET-PAYLOAD" not in ei.value.detail
     assert "SECRET-PAYLOAD" not in str(ei.value.to_dict())
+
+def test_truncated_png_still_rejected_after_face_library_import():
+    """face_recognition sets Pillow's LOAD_TRUNCATED_IMAGES=True on import; the
+    validator must not let that global weaken corrupt-file detection."""
+    from PIL import ImageFile
+
+    noise = Image.frombytes("RGB", (120, 120), os.urandom(120 * 120 * 3))
+    buf = BytesIO()
+    noise.save(buf, format="PNG")
+    data = buf.getvalue()
+
+    ImageFile.LOAD_TRUNCATED_IMAGES = True  # what importing face_recognition does
+    try:
+        assert code_of(data[: int(len(data) * 0.6)]) == "FILE-CORRUPT"
+    finally:
+        ImageFile.LOAD_TRUNCATED_IMAGES = False
