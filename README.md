@@ -14,5 +14,5 @@ For dlib-based 128-d face embeddings, install `requirements-face.txt` on a compa
 
 ```powershell
 python -m pytest -q
-python scripts/run_evaluation_suite.py
+python scripts/run_evaluation_suite.py 
 ```
