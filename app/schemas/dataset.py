@@ -143,5 +143,9 @@ class EmbeddingMetadataResponse(BaseModel):
     model_version: str
     vector_dim: int
     created_at: datetime
+    # Populated ONLY for the synthetic pixel-descriptor backend (not a biometric template).
+    # Always null for real face models: their vectors never leave the server.
+    vector_preview: list[float] | None = None
+    vector_l2_norm: float | None = None
 
     model_config = ConfigDict(from_attributes=True)

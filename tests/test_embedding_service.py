@@ -348,3 +348,60 @@ def test_embed_endpoint_writes_created_and_rejected_audit_events(admin_api, monk
     rp = json.loads(r.payload_json)
     assert rp["error_code"] == "EMB-NO-FACE"
     _assert_no_vector(rp)
+
+
+def test_extract_with_explicit_synthetic_backend_returns_vector_preview(admin_api, monkeypatch):
+    """FACE_EMBEDDING_BACKEND=pixel: Extract works and shows the synthetic vector."""
+    monkeypatch.setenv("FACE_EMBEDDING_BACKEND", "pixel")
+    subject_id = _create_subject(admin_api, "sub_embed_synthetic")
+    up = _upload(admin_api, subject_id)
+    assert up.status_code == 201, up.text
+
+    resp = _embed(admin_api, subject_id, up.json()["id"])
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["model_name"] == "pixel-descriptor-fallback"
+    assert body["vector_dim"] == 128
+    assert len(body["vector_preview"]) == 128
+    assert all(-1.0 <= v <= 1.0 for v in body["vector_preview"])
+    assert body["vector_l2_norm"] > 0
+
+    # Audit entries must still never contain the vector.
+    for entry in _audit("EMBEDDING_CREATED"):
+        _assert_no_vector(json.loads(entry.payload_json))
+
+
+def test_extract_without_backend_and_without_explicit_opt_in_fails_closed(admin_api, monkeypatch):
+    """dlib missing and no explicit synthetic selection: refuse, never substitute."""
+    monkeypatch.setenv("FACE_EMBEDDING_BACKEND", "dlib")
+    monkeypatch.setattr(
+        "app.services.embedding_service.FaceRecognitionBackend", _backend_unavailable
+    )
+    subject_id = _create_subject(admin_api, "sub_embed_failclosed")
+    up = _upload(admin_api, subject_id)
+    assert up.status_code == 201, up.text
+
+    resp = _embed(admin_api, subject_id, up.json()["id"])
+    assert resp.status_code >= 400
+    assert resp.json()["error_code"] == "EMB-BACKEND-UNAVAILABLE"
+    assert "vector_preview" not in resp.json()
+
+
+def test_real_backend_vector_is_never_returned_to_the_client(admin_api, monkeypatch):
+    """A real face model's vector must not appear in the API response."""
+    monkeypatch.setattr(
+        "app.services.embedding_service.FaceRecognitionBackend", _backend_unavailable
+    )
+    subject_id = _create_subject(admin_api, "sub_embed_real_hidden")
+    up = _upload(admin_api, subject_id)
+    assert up.status_code == 201, up.text
+
+    monkeypatch.setattr(
+        "app.services.embedding_service.FaceRecognitionBackend", lambda: FakeDlibBackend()
+    )
+    resp = _embed(admin_api, subject_id, up.json()["id"])
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["model_name"] == "dlib-resnet-128d"
+    assert body["vector_preview"] is None
+    assert body["vector_l2_norm"] is None
