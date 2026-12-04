@@ -829,7 +829,8 @@ class AppController {
         model = `
           <div style="font-family:var(--font-mono); font-size:11px;">${escapeHtml(meta.model_name)} <span style="color:#64748B;">v${escapeHtml(meta.model_version)}</span></div>
           <div style="font-size:11px; color:#64748B;">${escapeHtml(meta.vector_dim)}-d vector</div>
-          ${fallback ? `<div style="font-size:11px; color:var(--accent-amber);">Fallback descriptor - face-recognition backend not installed; not a biometric model.</div>` : ''}`;
+          ${fallback ? `<div style="font-size:11px; color:var(--accent-amber);">Synthetic fallback descriptor - not a biometric model.</div>` : ''}
+          ${this.renderVectorPreview(meta)}`;
       }
       const action = canEmbed
         ? `<button class="btn btn-secondary btn-sm" data-image-id="${escapeHtml(img.id)}" onclick="window.app.embedImage(this.dataset.imageId, this)">Extract embedding</button>`
@@ -849,6 +850,29 @@ class AppController {
     }).join('');
   }
 
+  /**
+   * The server returns vector values ONLY for the synthetic fallback descriptor.
+   * Real face embeddings are never sent to the browser, so for them we say so.
+   */
+  renderVectorPreview(meta) {
+    const values = Array.isArray(meta.vector_preview) ? meta.vector_preview : null;
+    if (!values || values.length === 0) {
+      return `<div style="font-size:11px; color:#64748B; margin-top:4px;">Vector stays encrypted on the server (not shown).</div>`;
+    }
+    const fmt = (v) => Number(v).toFixed(4);
+    const head = values.slice(0, 8).map(fmt).join(', ');
+    const all = values.map(fmt).join(', ');
+    const norm = meta.vector_l2_norm != null ? ` · L2 norm ${escapeHtml(fmt(meta.vector_l2_norm))}` : '';
+    return `
+      <details style="margin-top:6px;">
+        <summary style="cursor:pointer; font-size:11px; color:var(--accent-cyan);">Show vector (${escapeHtml(values.length)}-d${norm})</summary>
+        <div style="font-family:var(--font-mono); font-size:10px; color:#94A3B8; margin-top:4px; max-width:420px; word-break:break-word;">
+          <div>First 8: [${escapeHtml(head)}, …]</div>
+          <div style="margin-top:4px;">All ${escapeHtml(values.length)} values: [${escapeHtml(all)}]</div>
+        </div>
+      </details>`;
+  }
+
   async embedImage(imageId, button) {
     const subjectId = this.embedSubjectId;
     if (!subjectId || !imageId) return;
@@ -863,7 +887,10 @@ class AppController {
       this.embedErrors.delete(imageId);
       if (box) {
         box.className = 'explain-box success';
-        box.textContent = `Embedding extracted with ${meta.model_name} v${meta.model_version} (${meta.vector_dim}-d) and stored encrypted.`;
+        const shown = Array.isArray(meta.vector_preview) && meta.vector_preview.length > 0
+          ? ' Expand "Show vector" in the row to see its values.'
+          : '';
+        box.textContent = `Embedding extracted with ${meta.model_name} v${meta.model_version} (${meta.vector_dim}-d) and stored encrypted.${shown}`;
         box.hidden = false;
       }
     } catch (e) {

@@ -22,6 +22,14 @@ from engine.errors import EngineError
 from engine.face_backends import DeepFaceBackend, FaceRecognitionBackend
 
 
+SYNTHETIC_MODEL = "pixel-descriptor-fallback"
+
+
+def _synthetic_backend_selected() -> bool:
+    """True only when FACE_EMBEDDING_BACKEND=pixel was set explicitly by the operator."""
+    return os.getenv("FACE_EMBEDDING_BACKEND", "").strip().lower() in {"pixel", "pixel-descriptor"}
+
+
 def _pixel_descriptor(validated: ValidatedImage) -> list[float]:
     """Dependency-free 128-d descriptor labeled separately from biometric models."""
     with Image.open(BytesIO(validated.png_bytes)) as image:
@@ -134,10 +142,23 @@ def embed_subject_image(
             limits=config["limits"],
             claimed_name=image.original_filename,
         )
-        backend = _build_backend()
-        decision, vector = extract_embedding(validated, backend, cfg_hash)
-        if vector is None:
-            _raise_rejection(decision)
+        try:
+            backend = _build_backend()
+        except EngineError as exc:
+            # Fail closed: a missing real backend is NOT silently replaced, except when
+            # the operator explicitly selected the synthetic backend for demos/tests.
+            if exc.code != "EMB-BACKEND-UNAVAILABLE" or not _synthetic_backend_selected():
+                raise
+            backend = None
+        if backend is None:
+            vector_values = _pixel_descriptor(validated)
+            model_name, model_version, vector_dim = SYNTHETIC_MODEL, "1.0.0", 128
+        else:
+            decision, vector = extract_embedding(validated, backend, cfg_hash)
+            if vector is None:
+                _raise_rejection(decision)
+            vector_values = vector.tolist()
+            model_name, model_version, vector_dim = backend.name, backend.version, backend.dim
     except EngineError as exc:
         _audit_rejection(exc.code, cfg_hash)
         raise
@@ -146,19 +167,19 @@ def embed_subject_image(
         select(BiometricEmbedding).where(BiometricEmbedding.image_id == image_id)
     )
     if row:
-        row.encrypted_embedding = encrypt_embedding(vector.tolist())
-        row.model_name = backend.name
-        row.model_version = backend.version
-        row.vector_dim = backend.dim
+        row.encrypted_embedding = encrypt_embedding(vector_values)
+        row.model_name = model_name
+        row.model_version = model_version
+        row.vector_dim = vector_dim
     else:
         row = BiometricEmbedding(
             id=str(uuid.uuid4()),
             image_id=image_id,
             subject_id=subject_id,
-            model_name=backend.name,
-            model_version=backend.version,
-            encrypted_embedding=encrypt_embedding(vector.tolist()),
-            vector_dim=backend.dim,
+            model_name=model_name,
+            model_version=model_version,
+            encrypted_embedding=encrypt_embedding(vector_values),
+            vector_dim=vector_dim,
         )
         db.add(row)
     db.flush()
@@ -180,7 +201,7 @@ def embed_subject_image(
         },
     )
     db.refresh(row)
-    return {
+    result = {
         "id": row.id,
         "image_id": row.image_id,
         "subject_id": row.subject_id,
@@ -188,4 +209,12 @@ def embed_subject_image(
         "model_version": row.model_version,
         "vector_dim": row.vector_dim,
         "created_at": row.created_at,
+        "vector_preview": None,
+        "vector_l2_norm": None,
     }
+    # Only the synthetic descriptor (a pixel statistic, not a biometric template) may be
+    # shown. Real face embeddings never leave the server; the audit log never has vectors.
+    if row.model_name == SYNTHETIC_MODEL:
+        result["vector_preview"] = [round(float(v), 6) for v in vector_values]
+        result["vector_l2_norm"] = round(float(sum(v * v for v in vector_values) ** 0.5), 6)
+    return result
